@@ -204,6 +204,31 @@ def load_tassini_heritage():
     )
 
 
+def load_wellheads():
+    return load_historical_locations(
+        "venetian_wellheads.csv",
+        "wellheads",
+        "venetian-wellhead",
+        {
+            "wellheadCode": "Wellhead Code",
+            "material": "Stone Type",
+            "stoneType": "Stone Type",
+            "conditionAssessment": "Condition Assessment",
+            "damagesPresent": "Damages Present",
+            "graffitiComparison": "Graffiti Comparison",
+            "trafficDensity": "Traffic Density",
+            "hasLid": "Has Lid",
+            "accessibility": "Reachable / Accessible",
+            "supplementalFeatures": "Supplemental Features",
+            "surveyorFieldNotes": "Surveyor Field Notes",
+            "dateCollected": "Date of Collection",
+            "surveyObjectId": "Survey ObjectID",
+            "globalId": "GlobalID",
+            "creator": "Creator",
+        },
+    )
+
+
 def load_venice_history(month=None, day=None):
     if (month is None) != (day is None):
         raise ValueError("Provide both a month and day, or neither.")
@@ -543,6 +568,8 @@ class VeniceRequestHandler(SimpleHTTPRequestHandler):
             return self.send_json(load_inscriptions())
         if path == "/api/tassini-heritage":
             return self.send_json(load_tassini_heritage())
+        if path == "/api/wellheads":
+            return self.send_json(load_wellheads())
         if path == "/api/geojson":
             sites = load_records("sites.json")
             return self.send_json(

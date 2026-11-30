@@ -22,6 +22,7 @@ from server import (
     load_tassini_heritage,
     load_today_in_venice_history,
     load_venice_history_timeline,
+    load_wellheads,
 )
 
 
@@ -550,6 +551,54 @@ class TassiniHeritageDataTests(unittest.TestCase):
 
         self.assertEqual(len(locations), len(load_tassini_heritage()))
         self.assertEqual(locations[0]["tassiniCitation"], "Tassini; Distefano 10")
+
+
+class WellheadDataTests(unittest.TestCase):
+    def test_wellhead_csv_preserves_location_and_survey_details(self):
+        wellheads = load_wellheads()
+
+        self.assertEqual(len(wellheads), 257)
+        self.assertEqual(wellheads[0]["id"], "venetian-wellhead-001")
+        self.assertEqual(wellheads[0]["island"], "Burano")
+        self.assertEqual(wellheads[0]["wellheadCode"], "BU239W")
+        self.assertEqual(wellheads[0]["material"], "White Verona Marble")
+        self.assertTrue(
+            all(
+                -90 <= wellhead["lat"] <= 90 and -180 <= wellhead["lng"] <= 180
+                for wellhead in wellheads
+            )
+        )
+        self.assertTrue(
+            {
+                "Burano",
+                "Chioggia",
+                "Giudecca",
+                "Lido",
+                "Lido (Malamocco)",
+                "Murano",
+                "Pellestrina",
+                "Torcello",
+            }.issubset({wellhead["island"] for wellhead in wellheads})
+        )
+
+    def test_wellheads_api_returns_normalized_wellhead_records(self):
+        server = VeniceHTTPServer(("127.0.0.1", 0), VeniceRequestHandler)
+        self.addCleanup(server.server_close)
+        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        self.addCleanup(server_thread.join)
+        self.addCleanup(server.shutdown)
+
+        with request_urlopen(
+            f"http://127.0.0.1:{server.server_address[1]}/api/wellheads"
+        ) as response:
+            wellheads = json.load(response)
+
+        self.assertEqual(len(wellheads), len(load_wellheads()))
+        murano = next(wellhead for wellhead in wellheads if wellhead["island"] == "Murano")
+        self.assertTrue(murano["stoneType"])
+        self.assertIn("conditionAssessment", murano)
+        self.assertIn("supplementalFeatures", murano)
 
 
 class TodayInVeniceHistoryTests(unittest.TestCase):

@@ -71,7 +71,7 @@
     function getConstructionYearRange(record) {
       const value = record.dateConstructed || record.yearFounded;
       if (typeof value !== 'string' || value.trim() === '') return null;
-      const normalized = value.replace(/[\u2010-\u2015\u2212]/g, '-').trim();
+      const normalized = value.replace(/[\u2010-\u2015\u2212]/g, '-').replace(/â€“|â€”/g, '-').trim();
       const century = normalized.match(/(?:(first|second|early|late)\s+(?:half\s+of\s+)?)?(\d{1,2})(?:st|nd|rd|th)(?:\s*-\s*(\d{1,2})(?:st|nd|rd|th))?\s*(?:century|c\.?)/i);
       if (century) {
         const firstCentury = Number(century[2]);
@@ -138,6 +138,7 @@
       if (collections.doges) collectionGenres.push('Politics & Republic');
       if (collections.inscriptions) collectionGenres.push('Everyday Life', 'Guilds & Glass');
       if (collections.tassiniHeritage) collectionGenres.push('Everyday Life');
+      if (collections.wellheads) collectionGenres.push('Everyday Life', 'Early Settlement', 'Maritime/Lagoon');
       const availableGenreSet = new Set(availableGenres);
       return [...new Set(collectionGenres)]
         .filter((genre) => availableGenreSet.has(genre));
@@ -238,6 +239,7 @@
     let VENETIAN_DOGES = [];
     let VENETIAN_INSCRIPTIONS = [];
     let VENETIAN_TASSINI_HERITAGE = [];
+    let VENETIAN_WELLHEADS = [];
     const PRESET_ROUTES = [
       { id: 'palaces', title: "Aristocratic Palaces to Public Museums", duration: "Santa Croce & Dorsoduro walk", stops: ['ca-pesaro', 'natural-history-fondaco', 'scuola-san-giovanni', 'ca-rezzonico', 'peggy-guggenheim'] },
       { id: 'plague', title: "Plague, Quarantines & Votive Architecture", duration: "San Marco & Dorsoduro walk", stops: ['st-marks-basilica', 'salute-plague-votive', 'campo-san-barnaba-altar', 'peggy-guggenheim'] },
@@ -248,6 +250,7 @@
       const [dataReady, setDataReady] = useState(false);
       const [dataLoadError, setDataLoadError] = useState('');
       const [dataLoadAttempt, setDataLoadAttempt] = useState(0);
+      const [easyMode, setEasyMode] = useState(false);
       const [activeMode, setActiveMode] = useState('home');
       const [showTodayHistoryPopup, setShowTodayHistoryPopup] = useState(false);
       const [todayHistoryEvent, setTodayHistoryEvent] = useState(null);
@@ -264,17 +267,23 @@
       const [googleMapTileStyle, setGoogleMapTileStyle] = useState('roadmap');
       const [selectedStopIds, setSelectedStopIds] = useState([]);
       const [draftStopIds, setDraftStopIds] = useState([]);
+      const [stopPickerSearch, setStopPickerSearch] = useState('');
       const [showStopPicker, setShowStopPicker] = useState(false);
       const [includeChurches, setIncludeChurches] = useState(false);
       const [includeConfraternities, setIncludeConfraternities] = useState(false);
       const [includeDoges, setIncludeDoges] = useState(false);
       const [includeInscriptions, setIncludeInscriptions] = useState(false);
       const [includeTassiniHeritage, setIncludeTassiniHeritage] = useState(false);
+      const [includeWellheads, setIncludeWellheads] = useState(false);
+      const [wellheadIslandFilter, setWellheadIslandFilter] = useState('');
+      const [wellheadMaterialFilter, setWellheadMaterialFilter] = useState('');
+      const [wellheadConditionFilter, setWellheadConditionFilter] = useState('');
       const [showAllChurches, setShowAllChurches] = useState(false);
       const [showAllConfraternities, setShowAllConfraternities] = useState(false);
       const [showAllDoges, setShowAllDoges] = useState(false);
       const [showAllInscriptions, setShowAllInscriptions] = useState(false);
       const [showAllTassiniHeritage, setShowAllTassiniHeritage] = useState(false);
+      const [showAllWellheads, setShowAllWellheads] = useState(false);
       const [accessibleOnly, setAccessibleOnly] = useState(false);
       const [useBoats, setUseBoats] = useState(true);
       const [builtYearFrom, setBuiltYearFrom] = useState('');
@@ -414,6 +423,10 @@
             if (!response.ok) throw new Error(`Tassini heritage data request failed (${response.status}).`);
             return response.json();
           }),
+          fetch('/api/wellheads').then(async (response) => {
+            if (!response.ok) throw new Error(`Wellhead data request failed (${response.status}).`);
+            return response.json();
+          }),
           fetch(`/api/today-in-venice-history?date=${historyDate}`).then(async (response) => {
             if (!response.ok) throw new Error(`Today in Venice history request failed (${response.status}).`);
             return response.json();
@@ -422,13 +435,14 @@
             if (!response.ok) throw new Error(`Venice history timeline request failed (${response.status}).`);
             return response.json();
           })
-        ]).then(([sites, fountains, churches, confraternities, doges, inscriptions, tassiniHeritage, todayEvents, historyEvents]) => {
+        ]).then(([sites, fountains, churches, confraternities, doges, inscriptions, tassiniHeritage, wellheads, todayEvents, historyEvents]) => {
           if (!Array.isArray(sites) || !Array.isArray(fountains) || !Array.isArray(churches)
             || !Array.isArray(confraternities) || !Array.isArray(doges) || !Array.isArray(inscriptions)
-            || !Array.isArray(tassiniHeritage) || !Array.isArray(todayEvents) || !Array.isArray(historyEvents)
+            || !Array.isArray(tassiniHeritage) || !Array.isArray(wellheads)
+            || !Array.isArray(todayEvents) || !Array.isArray(historyEvents)
             || sites.length === 0 || churches.length === 0 || confraternities.length === 0
             || doges.length === 0 || inscriptions.length === 0 || tassiniHeritage.length === 0
-            || todayEvents.length === 0 || todayEvents.length > 3 || historyEvents.length === 0) {
+            || wellheads.length === 0 || todayEvents.length === 0 || todayEvents.length > 3 || historyEvents.length === 0) {
             throw new Error("The server returned an invalid or empty Venice dataset.");
           }
           if (cancelled) return;
@@ -439,9 +453,10 @@
           VENETIAN_DOGES = doges;
           VENETIAN_INSCRIPTIONS = inscriptions;
           VENETIAN_TASSINI_HERITAGE = tassiniHeritage;
+          VENETIAN_WELLHEADS = wellheads;
           setTodayHistoryEvent(todayEvents[Math.floor(Math.random() * todayEvents.length)]);
           setHistoryTimeline(historyEvents);
-          setMapStatusText(`${sites.length} landmarks, ${churches.length} churches, ${confraternities.length} confraternities & guilds, ${doges.length} doge locations, ${inscriptions.length} inscriptions & street altars, ${tassiniHeritage.length} Tassini heritage records, ${fountains.length} fountains`);
+          setMapStatusText(`${sites.length} landmarks, ${churches.length} churches, ${confraternities.length} confraternities & guilds, ${doges.length} doge locations, ${inscriptions.length} inscriptions & street altars, ${tassiniHeritage.length} Tassini heritage records, ${fountains.length} fountains, ${wellheads.length} wellheads`);
           setDataReady(true);
           setDataLoadError('');
         }).catch((error) => {
@@ -478,13 +493,27 @@
 
       const activeRouteSites = useMemo(() => activeRouteIds.map((id) => VENICE_SITES.find((s) => s.id === id)).filter(Boolean), [activeRouteIds]);
       const availableRouteGenres = getAvailableRouteGenres(VENICE_SITES);
-      const builtYearRangeInvalid = builtYearFrom !== '' && builtYearTo !== ''
+      const wellheadIslands = useMemo(
+        () => [...new Set(VENETIAN_WELLHEADS.map((wellhead) => wellhead.island).filter(Boolean))].sort(),
+        [dataReady]
+      );
+      const wellheadMaterials = useMemo(
+        () => [...new Set(VENETIAN_WELLHEADS.map((wellhead) => wellhead.stoneType).filter(Boolean))].sort(),
+        [dataReady]
+      );
+      const wellheadConditions = useMemo(
+        () => [...new Set(VENETIAN_WELLHEADS.map((wellhead) => wellhead.conditionAssessment).filter(Boolean))].sort(),
+        [dataReady]
+      );
+      const builtYearRangeInvalid = !easyMode && builtYearFrom !== '' && builtYearTo !== ''
         && Number(builtYearFrom) > Number(builtYearTo);
-      const isWithinBuiltYearRange = (record) => matchesSiteConstructionYearRange(
+      const matchesActiveYearRange = (record) => easyMode || matchesConstructionYearRange(
         record,
         builtYearFrom,
         builtYearTo
       );
+      const isWithinBuiltYearRange = (record) => record.type === 'anchor'
+        || matchesActiveYearRange(record);
       const selectedStopsNeedBoat = selectedStopIds.some((id) => {
         const site = VENICE_SITES.find((item) => item.id === id);
         return site?.requiresBoat;
@@ -535,20 +564,20 @@
         const sites = VENICE_SITES
           .filter((site) => site.type !== 'submerged'
             && !activeRouteIds.includes(site.id)
-            && matchesSiteConstructionYearRange(site, builtYearFrom, builtYearTo))
+            && isWithinBuiltYearRange(site))
           .map((site) => ({ ...site, distanceMeters: getDistanceMeters(userGpsPos.lat, userGpsPos.lng, site.lat, site.lng) }))
           .filter((site) => site.distanceMeters <= scanRadiusMeters)
           .sort((a, b) => a.distanceMeters - b.distanceMeters);
         const churches = includeChurches
           ? VENETIAN_CHURCHES
-            .filter((church) => matchesConstructionYearRange(church, builtYearFrom, builtYearTo))
+            .filter(matchesActiveYearRange)
             .map((church) => ({ ...church, distanceMeters: getDistanceMeters(userGpsPos.lat, userGpsPos.lng, church.lat, church.lng) }))
             .filter((church) => church.distanceMeters <= scanRadiusMeters)
             .sort((a, b) => a.distanceMeters - b.distanceMeters)
           : [];
         const getNearbyLocations = (locations, enabled) => enabled
             ? locations
-              .filter((location) => matchesConstructionYearRange(location, builtYearFrom, builtYearTo))
+              .filter(matchesActiveYearRange)
               .map((location) => ({ ...location, distanceMeters: getDistanceMeters(userGpsPos.lat, userGpsPos.lng, location.lat, location.lng) }))
               .filter((location) => location.distanceMeters <= scanRadiusMeters)
               .sort((a, b) => a.distanceMeters - b.distanceMeters)
@@ -557,13 +586,26 @@
         const doges = getNearbyLocations(VENETIAN_DOGES, includeDoges);
         const inscriptions = getNearbyLocations(VENETIAN_INSCRIPTIONS, includeInscriptions);
         const tassiniHeritage = getNearbyLocations(VENETIAN_TASSINI_HERITAGE, includeTassiniHeritage);
+        const wellheads = includeWellheads
+          ? VENETIAN_WELLHEADS
+            .filter(matchesActiveYearRange)
+            .filter((wellhead) => !wellheadIslandFilter || wellhead.island === wellheadIslandFilter)
+            .filter((wellhead) => !wellheadMaterialFilter || wellhead.stoneType === wellheadMaterialFilter)
+            .filter((wellhead) => !wellheadConditionFilter || wellhead.conditionAssessment === wellheadConditionFilter)
+            .map((wellhead) => ({
+              ...wellhead,
+              distanceMeters: getDistanceMeters(userGpsPos.lat, userGpsPos.lng, wellhead.lat, wellhead.lng)
+            }))
+            .filter((wellhead) => wellhead.distanceMeters <= scanRadiusMeters)
+            .sort((first, second) => first.distanceMeters - second.distanceMeters)
+          : [];
         const fountains = DRINKING_FOUNTAINS
-          .filter((fountain) => matchesConstructionYearRange(fountain, builtYearFrom, builtYearTo))
+          .filter(matchesActiveYearRange)
           .map((f) => ({ ...f, distanceMeters: getDistanceMeters(userGpsPos.lat, userGpsPos.lng, f.lat, f.lng) }))
           .filter((f) => f.distanceMeters <= scanRadiusMeters)
           .sort((a, b) => a.distanceMeters - b.distanceMeters);
-        return { sites, churches, confraternities, doges, inscriptions, tassiniHeritage, fountains };
-      }, [userGpsPos, scanRadiusMeters, activeRouteIds, includeChurches, includeConfraternities, includeDoges, includeInscriptions, includeTassiniHeritage, builtYearFrom, builtYearTo]);
+        return { sites, churches, confraternities, doges, inscriptions, tassiniHeritage, wellheads, fountains };
+      }, [userGpsPos, scanRadiusMeters, activeRouteIds, includeChurches, includeConfraternities, includeDoges, includeInscriptions, includeTassiniHeritage, includeWellheads, wellheadIslandFilter, wellheadMaterialFilter, wellheadConditionFilter, builtYearFrom, builtYearTo, easyMode]);
       const closestPreferredArtifact = nearbyFeatures.sites.find((site) => site.distanceMeters <= scanRadiusMeters);
       const closestPreferredChurch = nearbyFeatures.churches[0];
       const closestPreferredInscription = nearbyFeatures.inscriptions[0];
@@ -582,6 +624,7 @@
       const openStopPicker = () => {
         setSelectedDataRecord(null);
         setDraftStopIds(selectedStopIds);
+        setStopPickerSearch('');
         setActiveMode('route-builder');
         setShowStopPicker(true);
       };
@@ -723,7 +766,8 @@
           { locations: VENETIAN_CONFRATERNITIES, nearby: nearbyFeatures.confraternities, showAll: showAllConfraternities, selectedId: selectedResearchLocation?.collectionLabel === 'Confraternity or Guild' ? selectedResearchLocation.id : null, label: 'Confraternity or Guild', color: '#B45309', glyph: '⚒' },
           { locations: VENETIAN_DOGES, nearby: nearbyFeatures.doges, showAll: showAllDoges, selectedId: selectedResearchLocation?.collectionLabel === 'Doge or Dynasty Location' ? selectedResearchLocation.id : null, label: 'Doge or Dynasty Location', color: '#0369A1', glyph: '♛' },
           { locations: VENETIAN_INSCRIPTIONS, nearby: nearbyFeatures.inscriptions, showAll: showAllInscriptions, selectedId: selectedResearchLocation?.collectionLabel === 'Inscription or Street Altar' ? selectedResearchLocation.id : null, label: 'Inscription or Street Altar', color: '#0F766E', glyph: '✎' },
-          { locations: VENETIAN_TASSINI_HERITAGE, nearby: nearbyFeatures.tassiniHeritage, showAll: showAllTassiniHeritage, selectedId: selectedResearchLocation?.collectionLabel === 'Tassini Heritage' ? selectedResearchLocation.id : null, label: 'Tassini Heritage', color: '#9D174D', glyph: '✦' }
+          { locations: VENETIAN_TASSINI_HERITAGE, nearby: nearbyFeatures.tassiniHeritage, showAll: showAllTassiniHeritage, selectedId: selectedResearchLocation?.collectionLabel === 'Tassini Heritage' ? selectedResearchLocation.id : null, label: 'Tassini Heritage', color: '#9D174D', glyph: '✦' },
+          { locations: VENETIAN_WELLHEADS, nearby: nearbyFeatures.wellheads, showAll: showAllWellheads, selectedId: selectedResearchLocation?.collectionLabel === 'Venetian Wellhead' ? selectedResearchLocation.id : null, label: 'Venetian Wellhead', color: '#8B5E34', glyph: '◉' }
         ];
         historicalLocationLayers.forEach((layer) => {
           const dateFilteredLocations = layer.locations.filter(isWithinBuiltYearRange);
@@ -738,7 +782,11 @@
               html: `<div style="width:${isSelected ? 30 : 24}px;height:${isSelected ? 30 : 24}px;border-radius:50%;background:${layer.color};border:2px solid #FFF;display:flex;align-items:center;justify-content:center;color:white;font-size:13px;box-shadow:0 2px 6px rgba(0,0,0,0.45);">${layer.glyph}</div>`,
               iconSize: [30, 30], iconAnchor: [15, 15]
             });
-            const marker = L.marker([location.lat, location.lng], { icon }).addTo(group);
+            const marker = L.marker([location.lat, location.lng], {
+              icon,
+              title: location.name,
+              alt: `${location.name}, ${location.island || location.district}`
+            }).addTo(group);
             const popup = document.createElement('div');
             const title = document.createElement('strong');
             title.textContent = location.name;
@@ -749,6 +797,11 @@
               const category = document.createElement('p');
               category.textContent = `${location.artifactCategory}${location.inscriptionType ? ` · ${location.inscriptionType}` : ''}`;
               popup.append(category);
+            }
+            if (location.stoneType || location.conditionAssessment) {
+              const wellheadDetails = document.createElement('p');
+              wellheadDetails.textContent = [location.stoneType, location.conditionAssessment].filter(Boolean).join(' · ');
+              popup.append(wellheadDetails);
             }
             marker.bindPopup(popup);
             marker.on('click', () => {
@@ -804,7 +857,7 @@
           m.bindTooltip(`<strong>${site.name}</strong> (${site.sestiere})`);
           m.on('click', () => selectSite(site));
         });
-      }, [activeRouteSites, routeLegs, activeRouteIds, selectedSite, selectedChurch, selectedResearchLocation, showFountains, showSubmergedProtected, showAllChurches, showAllConfraternities, showAllDoges, showAllInscriptions, showAllTassiniHeritage, nearbyFeatures, activeMode, userGpsPos, routeStartFromLocation, routeStartLocation, scanRadiusMeters, isDemoLocation, builtYearFrom, builtYearTo, dataReady]);
+      }, [activeRouteSites, routeLegs, activeRouteIds, selectedSite, selectedChurch, selectedResearchLocation, showFountains, showSubmergedProtected, showAllChurches, showAllConfraternities, showAllDoges, showAllInscriptions, showAllTassiniHeritage, showAllWellheads, nearbyFeatures, activeMode, userGpsPos, routeStartFromLocation, routeStartLocation, scanRadiusMeters, isDemoLocation, builtYearFrom, builtYearTo, easyMode, dataReady]);
 
       useEffect(() => {
         if (leafletMapRef.current && selectedSite) {
@@ -839,6 +892,8 @@
         `${location.name}.`,
         location.district && `Located in ${location.district}.`,
         location.yearFounded && `Founded or built: ${location.yearFounded}.`,
+        location.stoneType && `Stone: ${location.stoneType}.`,
+        location.conditionAssessment && `Condition: ${location.conditionAssessment}.`,
         location.artifactCategory && `Artifact category: ${location.artifactCategory}.`,
         location.inscriptionType && `Inscription type: ${location.inscriptionType}.`,
         location.thematicClassification && `Theme: ${location.thematicClassification}.`,
@@ -932,7 +987,8 @@
           confraternities: includeConfraternities,
           doges: includeDoges,
           inscriptions: includeInscriptions,
-          tassiniHeritage: includeTassiniHeritage
+          tassiniHeritage: includeTassiniHeritage,
+          wellheads: includeWellheads
         }, availableRouteGenres);
         const orderedStopIds = orderRouteStops(stopIds, effectiveRouteInterests, startLocation);
         const requestId = ++routeRequestIdRef.current;
@@ -1055,6 +1111,11 @@
         setPreference(enabled);
         clearActiveRoute();
         setMapStatusText("Collection preferences changed. Build a route to prioritize matching landmarks.");
+      };
+      const handleWellheadFilterChange = (setFilter, value) => {
+        setFilter(value);
+        clearActiveRoute();
+        setMapStatusText("Wellhead preferences changed. Nearby wellheads are filtered by your selections.");
       };
 
       const handleBuiltYearChange = (bound, value) => {
@@ -1179,6 +1240,7 @@
           { label: 'Doges & Dynasties', records: VENETIAN_DOGES },
           { label: 'Inscriptions & Street Altars', records: VENETIAN_INSCRIPTIONS },
           { label: 'Tassini Heritage', records: VENETIAN_TASSINI_HERITAGE },
+          { label: 'Venetian Wellheads', records: VENETIAN_WELLHEADS },
           { label: 'Today in Venice History Timeline', records: historyTimeline }
         ];
         return collections.flatMap((collection) => collection.records.map((record) => {
@@ -1194,8 +1256,8 @@
             record,
             title,
             yearLabel,
-            place: record.sestiere || record.district || record.location || '',
-            category: record.category || record.artifactCategory || record.inscriptionType || '',
+            place: record.island || record.sestiere || record.district || record.location || '',
+            category: record.category || record.artifactCategory || record.inscriptionType || record.stoneType || '',
             summary: getExhibitBrief({ description }),
             searchText: [collection.label, ...Object.values(record)]
               .filter((value) => typeof value === 'string' || typeof value === 'number')
@@ -1256,17 +1318,24 @@
       const sliderYearLeft = ((sliderYearFrom - dataYearDomain.min) / sliderYearSpan) * 100;
       const sliderYearWidth = ((sliderYearTo - sliderYearFrom) / sliderYearSpan) * 100;
       const filteredDataRecords = useMemo(() => {
-        if (dataYearRangeInvalid) return [];
+        if (!easyMode && dataYearRangeInvalid) return [];
         const query = searchQuery.trim().toLowerCase();
         const records = dataCatalogRecords.filter((entry) => (
           (dataCollectionFilter === 'All' || entry.collection === dataCollectionFilter)
           && entry.searchText.includes(query)
-          && matchesConstructionYearRange(entry.yearRangeRecord, dataYearFrom, dataYearTo)
+          && (easyMode || matchesConstructionYearRange(entry.yearRangeRecord, dataYearFrom, dataYearTo))
         ));
         return dataCollectionFilter === 'Today in Venice History Timeline'
           ? records.sort((first, second) => first.record.year - second.record.year)
           : records;
-      }, [dataCatalogRecords, dataCollectionFilter, dataYearFrom, dataYearTo, dataYearRangeInvalid, searchQuery]);
+      }, [dataCatalogRecords, dataCollectionFilter, dataYearFrom, dataYearTo, dataYearRangeInvalid, searchQuery, easyMode]);
+      const availableStopOptions = VENICE_SITES.filter((site) => (
+        site.type !== 'submerged'
+        && isWithinBuiltYearRange(site)
+        && (useBoats || !site.requiresBoat || draftStopIds.includes(site.id))
+        && (!stopPickerSearch.trim()
+          || `${site.name} ${site.sestiere}`.toLowerCase().includes(stopPickerSearch.trim().toLowerCase()))
+      ));
 
       useEffect(() => {
         setDataVisibleCount(100);
@@ -1315,7 +1384,7 @@
 
       return (
         <div
-          className={`app-shell h-screen w-full flex flex-col overflow-hidden ${highContrast ? 'bg-slate-950 text-white' : 'bg-[#F9F6F0] text-[#1A252C]'}`}
+          className={`app-shell h-screen w-full flex flex-col overflow-hidden ${highContrast ? 'bg-slate-950 text-white' : 'bg-[#F9F6F0] text-[#1A252C]'} ${easyMode ? 'easy-mode' : ''}`}
           onPointerMove={(event) => {
             document.documentElement.style.setProperty('--pointer-x', `${event.clientX}px`);
             document.documentElement.style.setProperty('--pointer-y', `${event.clientY}px`);
@@ -1340,9 +1409,9 @@
             <nav className="flex items-center bg-[#091D24] p-1 rounded-xl border border-slate-700/70 gap-1 overflow-x-auto">
               {[
                 { id: 'home', label: 'Home', icon: 'home' },
-                { id: 'route-builder', label: 'Route Builder', icon: 'route' },
-                { id: 'street-wander', label: 'Near Me (GPS)', icon: 'gps' },
-                { id: 'research-hub', label: 'Data', icon: 'book' }
+                { id: 'route-builder', label: easyMode ? 'Walk' : 'Route Builder', icon: 'route' },
+                { id: 'street-wander', label: easyMode ? 'Nearby' : 'Near Me (GPS)', icon: 'gps' },
+                { id: 'research-hub', label: easyMode ? 'Explore' : 'Data', icon: 'book' }
               ].map((t) => (
                 <button
                   key={t.id}
@@ -1369,6 +1438,18 @@
 
             {/* ROUTE AND ACCESSIBILITY ACTIONS */}
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={easyMode}
+                aria-label="Easy mode"
+                onClick={() => setEasyMode((enabled) => !enabled)}
+                className={`easy-mode-toggle ${easyMode ? 'easy-mode-toggle--on' : ''}`}
+                title={easyMode ? 'Turn off Easy mode' : 'Turn on Easy mode'}
+              >
+                <span>Easy mode</span>
+                <span className="easy-mode-toggle-state">{easyMode ? 'On' : 'Off'}</span>
+              </button>
               {activeMode !== 'research-hub' && (
               <a
                 href={googleMapsRouteUrl}
@@ -1412,8 +1493,12 @@
                 <>
                   <div className="route-hero p-4 rounded-xl bg-[#0F2C36] text-white border border-[#D4AF37]/30 reveal-on-scroll">
                     <div className="hero-badge-small"><span className="hero-badge-dot" />WPI VENICE PROJECT CENTER</div>
-                    <h2 className="route-hero-title">Build Your Venice Walk</h2>
-                    <p className="text-xs text-slate-200">Choose 1–5 landmarks, then prioritize themes to personalize their order.</p>
+                    <h2 className="route-hero-title">{easyMode ? 'Plan a Venice Walk' : 'Build Your Venice Walk'}</h2>
+                    <p className="text-xs text-slate-200">
+                      {easyMode
+                        ? 'Pick up to five places you want to see. We will make a walk for you.'
+                        : 'Choose 1–5 landmarks, then prioritize themes to personalize their order.'}
+                    </p>
                     <div className="route-metrics">
                       <div className="metric-card">
                         <Icon name="distance" size={16} />
@@ -1436,8 +1521,8 @@
                   <div className="selected-stops-card reveal-on-scroll">
                     <div className="selected-stops-heading">
                       <div>
-                        <h3>Your locations</h3>
-                        <p>{selectedStopIds.length} of 5 stops selected</p>
+                        <h3>{easyMode ? 'Places for your walk' : 'Your locations'}</h3>
+                        <p>{selectedStopIds.length} of 5 {easyMode ? 'places picked' : 'stops selected'}</p>
                       </div>
                       <Icon name="pin" size={18} />
                     </div>
@@ -1456,10 +1541,12 @@
                         })}
                       </ol>
                     ) : (
-                      <p className="selected-stops-empty">No locations selected yet. Choose at least one to build a route.</p>
+                      <p className="selected-stops-empty">
+                        {easyMode ? 'Pick some places to make your walk.' : 'No locations selected yet. Choose at least one to build a route.'}
+                      </p>
                     )}
                     <button type="button" onClick={openStopPicker} className="choose-locations-button">
-                      Choose or change locations
+                      {easyMode ? 'Pick places' : 'Choose or change locations'}
                     </button>
                   </div>
 
@@ -1514,8 +1601,59 @@
                           />
                           <span>Tassini Heritage</span>
                         </label>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={includeWellheads}
+                            onChange={(event) => handleCollectionPreferenceChange(setIncludeWellheads, event.target.checked)}
+                            aria-label="Prioritize Venetian Wellheads and show nearby wellhead records"
+                          />
+                          <span>Venetian Wellheads</span>
+                        </label>
                       </div>
                     </div>
+
+                    {includeWellheads && (
+                      <div className="preference-subgroup wellhead-preference-filters">
+                        <h4>Refine wellheads</h4>
+                        <div className="wellhead-preference-fields">
+                          <label>
+                            <span>Island</span>
+                            <select
+                              value={wellheadIslandFilter}
+                              onChange={(event) => handleWellheadFilterChange(setWellheadIslandFilter, event.target.value)}
+                              aria-label="Filter wellheads by island"
+                            >
+                              <option value="">All islands</option>
+                              {wellheadIslands.map((island) => <option key={island} value={island}>{island}</option>)}
+                            </select>
+                          </label>
+                          <label>
+                            <span>Stone</span>
+                            <select
+                              value={wellheadMaterialFilter}
+                              onChange={(event) => handleWellheadFilterChange(setWellheadMaterialFilter, event.target.value)}
+                              aria-label="Filter wellheads by stone type"
+                            >
+                              <option value="">All stone types</option>
+                              {wellheadMaterials.map((material) => <option key={material} value={material}>{material}</option>)}
+                            </select>
+                          </label>
+                          <label>
+                            <span>Condition</span>
+                            <select
+                              value={wellheadConditionFilter}
+                              onChange={(event) => handleWellheadFilterChange(setWellheadConditionFilter, event.target.value)}
+                              aria-label="Filter wellheads by condition"
+                            >
+                              <option value="">All conditions</option>
+                              {wellheadConditions.map((condition) => <option key={condition} value={condition}>{condition}</option>)}
+                            </select>
+                          </label>
+                        </div>
+                        <p>Leave a filter set to “All” to include every island, stone type, or condition.</p>
+                      </div>
+                    )}
 
                     <div className="built-year-filter">
                       <h4>Built or founded between</h4>
@@ -1556,8 +1694,8 @@
                     </div>
                   </fieldset>
 
-                  <label className="flex items-center justify-between p-2 rounded-xl border border-sky-500/30 bg-sky-500/10 cursor-pointer text-xs font-semibold">
-                    <span>♿ Step-Free / Accessible Stops (2018 IQP)</span>
+                  <label className="accessibility-preference flex items-center justify-between p-2 rounded-xl border border-sky-500/30 bg-sky-500/10 cursor-pointer text-xs font-semibold">
+                    <span>{easyMode ? 'Step-free places only' : '♿ Step-Free / Accessible Stops (2018 IQP)'}</span>
                     <input
                       type="checkbox"
                       checked={accessibleOnly}
@@ -1575,7 +1713,7 @@
                   </label>
 
                   <label className="flex items-center justify-between gap-2 p-2 rounded-xl border border-cyan-500/30 bg-cyan-500/10 cursor-pointer text-xs font-semibold">
-                    <span>Use boat connections</span>
+                    <span>{easyMode ? 'Use boats to visit islands' : 'Use boat connections'}</span>
                     <input
                       type="checkbox"
                       checked={useBoats}
@@ -1595,7 +1733,7 @@
                   </label>
 
                   <label className="flex items-center justify-between gap-2 p-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 cursor-pointer text-xs font-semibold">
-                    <span>Start from my current location</span>
+                    <span>{easyMode ? 'Start where I am' : 'Start from my current location'}</span>
                     <input
                       type="checkbox"
                       checked={routeStartFromLocation}
@@ -1611,17 +1749,21 @@
                   )}
 
                   {selectedStopIds.length === 1 && (!routeStartFromLocation || !routeStartLocation) && (
-                    <p className="text-[11px] text-[#B84A39]">For a one-stop route, enable “Start from my current location”.</p>
+                    <p className="text-[11px] text-[#B84A39]">
+                      {easyMode ? 'To visit just one place, turn on “Start where I am”.' : 'For a one-stop route, enable “Start from my current location”.'}
+                    </p>
                   )}
                   {selectedStopsNeedBoat && (
                     <p className="text-[11px] text-[#B84A39]">Remove landmarks that require a boat or turn boat connections back on.</p>
                   )}
                   <button disabled={isBuildingRoute || builtYearRangeInvalid || selectedStopsNeedBoat || selectedStopIds.length < 1 || selectedStopIds.length > 5 || (selectedStopIds.length === 1 && (!routeStartFromLocation || !routeStartLocation))} onClick={handleBuildStoryRoute} className="action-button w-full py-2 px-3 rounded-xl bg-[#0F2C36] hover:bg-[#194554] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-xs shadow border border-[#D4AF37]/40">
                     <Icon name="route" size={15} />
-                    {isBuildingRoute ? `Finding walking${useBoats ? ' and boat' : '-only'} connections...` : 'Build My Personalized Route'}
+                    {isBuildingRoute
+                      ? (easyMode ? 'Making your walk...' : `Finding walking${useBoats ? ' and boat' : '-only'} connections...`)
+                      : (easyMode ? 'Make my walk' : 'Build My Personalized Route')}
                   </button>
 
-                  <div className="pt-2 border-t border-[#E2D9C8] space-y-1.5">
+                  <div className="preset-routes pt-2 border-t border-[#E2D9C8] space-y-1.5">
                     <h3 className="text-xs font-bold uppercase text-[#B84A39]">Active Pathway ({activeRouteSites.length} {activeRouteSites.length === 1 ? 'Stop' : 'Stops'})</h3>
                     {activeRouteSites.map((site, idx) => (
                       <div
@@ -1694,7 +1836,7 @@
                   <div className="p-3 rounded-xl bg-[#0F2C36] text-white border border-[#D4AF37]/40">
                     <div className="flex justify-between items-center mb-1">
                       <span className="text-xs font-bold text-[#D4AF37]">📡 "What's Near Me" GPS Radar</span>
-                      <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">{nearbyFeatures.sites.length + nearbyFeatures.churches.length + nearbyFeatures.confraternities.length + nearbyFeatures.doges.length + nearbyFeatures.inscriptions.length + nearbyFeatures.tassiniHeritage.length} matches</span>
+                      <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">{nearbyFeatures.sites.length + nearbyFeatures.churches.length + nearbyFeatures.confraternities.length + nearbyFeatures.doges.length + nearbyFeatures.inscriptions.length + nearbyFeatures.tassiniHeritage.length + nearbyFeatures.wellheads.length} matches</span>
                     </div>
                     <label className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-white/10 px-2 py-1.5 text-xs font-semibold cursor-pointer">
                       <span>Demo location — drag the map pin</span>
@@ -1905,6 +2047,30 @@
                       <p className="p-2 rounded-lg bg-white text-slate-600 border border-[#E2D9C8] text-xs">Choose Tassini Heritage in Route Builder preferences to receive nearby alerts.</p>
                     )}
                   </div>
+
+                  <div className="space-y-1">
+                    <h4 className="text-xs font-bold uppercase">Preferred Wellheads Within {scanRadiusMeters}m</h4>
+                    {nearbyFeatures.wellheads.map((wellhead) => (
+                      <button
+                        key={wellhead.id}
+                        type="button"
+                        onClick={() => selectResearchLocation(wellhead, 'Venetian Wellhead')}
+                        className="w-full p-2 rounded-lg bg-white text-slate-900 border border-amber-200 cursor-pointer flex justify-between items-center text-xs"
+                      >
+                        <span className="min-w-0 text-left">
+                          <span className="block font-bold truncate">{wellhead.name}</span>
+                          <span className="block text-[10px] text-slate-600 truncate">{wellhead.island} · {wellhead.stoneType} · {wellhead.conditionAssessment}</span>
+                        </span>
+                        <span className="ml-2 px-2 py-0.5 rounded bg-amber-800 text-white font-bold text-[10px]">{wellhead.distanceMeters}m</span>
+                      </button>
+                    ))}
+                    {includeWellheads && nearbyFeatures.wellheads.length === 0 && (
+                      <p className="p-2 rounded-lg bg-white text-slate-600 border border-[#E2D9C8] text-xs">No wellheads match these island, stone, condition, year, and distance filters. Try another island or increase the scan radius.</p>
+                    )}
+                    {!includeWellheads && (
+                      <p className="p-2 rounded-lg bg-white text-slate-600 border border-[#E2D9C8] text-xs">Choose Venetian Wellheads in Route Builder preferences to receive nearby wellhead records.</p>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1913,10 +2079,14 @@
                   <header className="flex flex-wrap items-end justify-between gap-3 rounded-2xl bg-[#0F2C36] p-5 text-white shadow-sm">
                     <div>
                       <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#D4AF37]">Venice field guide</span>
-                      <h2 className="mt-1 text-2xl font-bold" style={{ fontFamily: "'Georgia', serif" }}>Data</h2>
-                      <p className="mt-1 max-w-2xl text-sm text-slate-300">Search landmarks, heritage collections, inscriptions, and the complete history timeline in one place.</p>
+                      <h2 className="mt-1 text-2xl font-bold" style={{ fontFamily: "'Georgia', serif" }}>{easyMode ? 'Explore Venice' : 'Data'}</h2>
+                      <p className="mt-1 max-w-2xl text-sm text-slate-300">
+                        {easyMode
+                          ? 'Find a place or story, then open it to learn more.'
+                          : 'Search landmarks, heritage collections, inscriptions, and the complete history timeline in one place.'}
+                      </p>
                     </div>
-                    <button onClick={handleExportGeoJSON} className="rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20">
+                    <button onClick={handleExportGeoJSON} className="data-export-button rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20">
                       <Icon name="download" size={14} /> Export landmark data
                     </button>
                   </header>
@@ -1924,17 +2094,17 @@
                   <section className="rounded-2xl border border-[#E2D9C8] bg-white p-4 shadow-sm">
                     <div className="grid gap-3 sm:grid-cols-2">
                       <label className="space-y-1 text-xs font-semibold text-slate-700">
-                        Search records
+                        {easyMode ? 'Find a place or story' : 'Search records'}
                         <input
                           type="search"
                           value={searchQuery}
                           onChange={(event) => setSearchQuery(event.target.value)}
-                          placeholder="Name, place, description, or source"
+                          placeholder={easyMode ? 'Try Rialto or Murano' : 'Name, place, description, or source'}
                           className="w-full rounded-lg border border-[#D5CBB8] bg-[#F9F6F0] px-3 py-2 text-sm font-normal text-slate-900"
                         />
                       </label>
                       <label className="space-y-1 text-xs font-semibold text-slate-700">
-                        Collection
+                        {easyMode ? 'Choose a group' : 'Collection'}
                         <select
                           value={dataCollectionFilter}
                           onChange={(event) => setDataCollectionFilter(event.target.value)}
@@ -1947,7 +2117,7 @@
                         </select>
                       </label>
                     </div>
-                    <div className="mt-4 border-t border-[#E2D9C8] pt-4">
+                    <div className="data-year-filters mt-4 border-t border-[#E2D9C8] pt-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <h3 className="text-xs font-bold uppercase text-slate-700">Built or founded years</h3>
@@ -2094,7 +2264,9 @@
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-sm font-semibold text-slate-700">
-                      {filteredDataRecords.length.toLocaleString()} {filteredDataRecords.length === 1 ? 'record' : 'records'}
+                      {easyMode
+                        ? `${filteredDataRecords.length.toLocaleString()} ${filteredDataRecords.length === 1 ? 'thing' : 'things'} to explore`
+                        : `${filteredDataRecords.length.toLocaleString()} ${filteredDataRecords.length === 1 ? 'record' : 'records'}`}
                     </p>
                     {filteredDataRecords.length > 100 && (
                       <p className="text-xs text-slate-500">Showing {Math.min(dataVisibleCount, filteredDataRecords.length).toLocaleString()} of {filteredDataRecords.length.toLocaleString()}</p>
@@ -2108,18 +2280,18 @@
                           key={entry.id}
                           type="button"
                           onClick={() => setSelectedDataRecord(entry)}
-                          className="rounded-xl border border-[#E2D9C8] bg-white p-4 text-left shadow-sm transition hover:border-[#B84A39]/60 hover:shadow-md"
+                          className="data-record-card rounded-xl border border-[#E2D9C8] bg-white p-4 text-left shadow-sm transition hover:border-[#B84A39]/60 hover:shadow-md"
                         >
                           <div className="mb-2 flex flex-wrap items-center gap-2">
-                            <span className="rounded-full bg-[#0F2C36]/5 px-2.5 py-1 text-[10px] font-bold uppercase text-[#0F2C36]">{entry.collection}</span>
-                            {entry.yearLabel && <span className="text-[11px] font-semibold text-[#8F382B]">{entry.record.dateDisplay ? `${entry.record.dateDisplay} · ${entry.yearLabel}` : entry.yearLabel}</span>}
+                            <span className="data-record-meta rounded-full bg-[#0F2C36]/5 px-2.5 py-1 text-[10px] font-bold uppercase text-[#0F2C36]">{entry.collection}</span>
+                            {entry.yearLabel && <span className="data-record-meta text-[11px] font-semibold text-[#8F382B]">{entry.record.dateDisplay ? `${entry.record.dateDisplay} · ${entry.yearLabel}` : entry.yearLabel}</span>}
                           </div>
                           <h3 className="text-sm font-bold leading-snug text-[#0F2C36]" style={{ fontFamily: "'Georgia', serif" }}>{entry.title}</h3>
                           {(entry.category || entry.place) && (
                             <p className="mt-1 text-[11px] text-slate-500">{[entry.category, entry.place].filter(Boolean).join(' · ')}</p>
                           )}
                           {entry.summary && <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-slate-600">{entry.summary}</p>}
-                          <span className="mt-3 inline-block text-[11px] font-semibold text-[#B84A39]">Open record →</span>
+                          <span className="mt-3 inline-block text-[11px] font-semibold text-[#B84A39]">{easyMode ? 'Learn more →' : 'Open record →'}</span>
                         </button>
                       ))}
                     </div>
@@ -2171,7 +2343,7 @@
                 <div className="map-glass pointer-events-auto flex flex-wrap items-center gap-1 bg-[#0F2C36]/95 p-1 rounded-xl border border-slate-700 shadow text-xs">
                   <button onClick={() => setGoogleMapTileStyle('roadmap')} className={`px-2 py-1 rounded-lg font-semibold ${googleMapTileStyle === 'roadmap' ? 'bg-[#B84A39] text-white' : 'text-slate-300'}`}>Street map</button>
                   <button onClick={() => setGoogleMapTileStyle('satellite')} className={`px-2 py-1 rounded-lg font-semibold ${googleMapTileStyle === 'satellite' ? 'bg-[#B84A39] text-white' : 'text-slate-300'}`}>Satellite</button>
-                  <label className="flex items-center gap-1.5 px-2 py-1 text-slate-200 cursor-pointer">
+                  <label className="map-collection-toggle flex items-center gap-1.5 px-2 py-1 text-slate-200 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={showAllChurches}
@@ -2181,7 +2353,7 @@
                     />
                     All churches
                   </label>
-                  <label className="flex items-center gap-1.5 px-2 py-1 text-slate-200 cursor-pointer">
+                  <label className="map-collection-toggle flex items-center gap-1.5 px-2 py-1 text-slate-200 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={showAllConfraternities}
@@ -2191,7 +2363,7 @@
                     />
                     All confraternities & guilds
                   </label>
-                  <label className="flex items-center gap-1.5 px-2 py-1 text-slate-200 cursor-pointer">
+                  <label className="map-collection-toggle flex items-center gap-1.5 px-2 py-1 text-slate-200 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={showAllDoges}
@@ -2201,7 +2373,7 @@
                     />
                     All doges & dynasties
                   </label>
-                  <label className="flex items-center gap-1.5 px-2 py-1 text-slate-200 cursor-pointer">
+                  <label className="map-collection-toggle flex items-center gap-1.5 px-2 py-1 text-slate-200 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={showAllInscriptions}
@@ -2211,7 +2383,7 @@
                     />
                     All inscriptions & street altars
                   </label>
-                  <label className="flex items-center gap-1.5 px-2 py-1 text-slate-200 cursor-pointer">
+                  <label className="map-collection-toggle flex items-center gap-1.5 px-2 py-1 text-slate-200 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={showAllTassiniHeritage}
@@ -2221,13 +2393,32 @@
                     />
                     All Tassini heritage
                   </label>
+                  <label className="map-collection-toggle flex items-center gap-1.5 px-2 py-1 text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showAllWellheads}
+                      onChange={(event) => {
+                        const enabled = event.target.checked;
+                        setShowAllWellheads(enabled);
+                        if (enabled && window.L && VENETIAN_WELLHEADS.length > 0) {
+                          const bounds = window.L.latLngBounds(
+                            VENETIAN_WELLHEADS.map((wellhead) => [wellhead.lat, wellhead.lng])
+                          );
+                          if (bounds.isValid()) leafletMapRef.current?.fitBounds(bounds, { padding: [36, 36], maxZoom: 12 });
+                        }
+                      }}
+                      aria-label="Show all Venetian wellheads on every island"
+                      className="accent-amber-700"
+                    />
+                    All wellheads · all islands
+                  </label>
                 </div>
               </div>
 
               <div ref={mapContainerRef} className="absolute inset-0 w-full h-full" />
 
               {/* Bottom Map Legend */}
-              <div className="z-20 m-2.5 pointer-events-none flex justify-between items-center">
+              <div className="map-legend z-20 m-2.5 pointer-events-none flex justify-between items-center">
                 <div className="map-glass pointer-events-auto bg-[#0F2C36]/90 px-3 py-1.5 rounded-xl border border-slate-700 text-[11px] text-slate-200 flex flex-wrap gap-3 shadow reveal-on-scroll">
                   <span>🔴 Route Stop</span>
                   <span>🔹 Preferred nearby artifact</span>
@@ -2238,6 +2429,7 @@
                   <span>⚒ Confraternity / Guild</span>
                   <span>♛ Doge / Dynasty</span>
                   <span>✎ Inscription / Street Altar</span>
+                  <span>◉ Venetian Wellhead</span>
                 </div>
               </div>
             </main>
@@ -2317,6 +2509,29 @@
                           </div>
                         </>
                       )}
+                      {selectedResearchLocation.collectionLabel === 'Venetian Wellhead' && (
+                        <div className="p-3 rounded-xl bg-amber-50 text-slate-900 border border-amber-200 space-y-1">
+                          <h3 className="text-[10px] font-bold uppercase text-amber-900 mb-1">Wellhead survey</h3>
+                          {selectedResearchLocation.wellheadCode && <p><strong>Wellhead code:</strong> {selectedResearchLocation.wellheadCode}</p>}
+                          {selectedResearchLocation.stoneType && <p><strong>Stone:</strong> {selectedResearchLocation.stoneType}</p>}
+                          {selectedResearchLocation.conditionAssessment && <p><strong>Condition:</strong> {selectedResearchLocation.conditionAssessment}</p>}
+                          {selectedResearchLocation.damagesPresent && <p><strong>Observed damage:</strong> {selectedResearchLocation.damagesPresent}</p>}
+                          {selectedResearchLocation.graffitiComparison && <p><strong>Graffiti vs. prior survey:</strong> {selectedResearchLocation.graffitiComparison}</p>}
+                          {selectedResearchLocation.trafficDensity && <p><strong>Pedestrian traffic:</strong> {selectedResearchLocation.trafficDensity}</p>}
+                          {selectedResearchLocation.hasLid && <p><strong>Cistern lid:</strong> {selectedResearchLocation.hasLid}</p>}
+                          {selectedResearchLocation.accessibility && <p><strong>Publicly reachable:</strong> {selectedResearchLocation.accessibility}</p>}
+                          {selectedResearchLocation.supplementalFeatures && <p><strong>Supplemental features:</strong> {selectedResearchLocation.supplementalFeatures}</p>}
+                          {selectedResearchLocation.surveyorFieldNotes && <p><strong>Survey notes:</strong> {selectedResearchLocation.surveyorFieldNotes}</p>}
+                          {selectedResearchLocation.dateCollected && <p><strong>Surveyed:</strong> {selectedResearchLocation.dateCollected}</p>}
+                          {(selectedResearchLocation.surveyObjectId || selectedResearchLocation.globalId || selectedResearchLocation.creator) && (
+                            <p className="border-t border-amber-200 pt-2 break-all">
+                              <strong>Survey record:</strong> {selectedResearchLocation.surveyObjectId || 'No ObjectID'}
+                              {selectedResearchLocation.globalId && <> · {selectedResearchLocation.globalId}</>}
+                              {selectedResearchLocation.creator && <> · {selectedResearchLocation.creator}</>}
+                            </p>
+                          )}
+                        </div>
+                      )}
                       {selectedResearchLocation.collectionLabel === 'Tassini Heritage' && (
                         <div className="p-3 rounded-xl bg-rose-50 text-slate-900 border border-rose-200 space-y-2">
                           <h3 className="text-[10px] font-bold uppercase text-rose-800">Tassini source details</h3>
@@ -2378,7 +2593,7 @@
                 <div className="research-drawer-body p-3.5 space-y-3 text-xs leading-relaxed">
                   <ExhibitLabel record={selectedSite} showTitle={false} />
                   <details className="exhibit-more">
-                    <summary>More historical context &amp; research</summary>
+                    <summary>{easyMode ? 'See more details' : 'More historical context &amp; research'}</summary>
                     <div className="mt-3 space-y-3">
                   <div className="p-3 rounded-xl bg-white text-slate-900 border border-[#E2D9C8]">
                     <h3 className="text-[10px] font-bold uppercase text-[#B84A39] mb-1">📖 Narrative & Historical Context</h3>
@@ -2424,18 +2639,20 @@
               <section className="home-hero">
                 <div className="home-hero-content">
                   <span className="home-eyebrow">WPI Venice Project Center · Field guide</span>
-                  <h2>Discover the stories<br />woven into Venice.</h2>
+                  <h2>{easyMode ? 'Explore Venice!' : <>Discover the stories<br />woven into Venice.</>}</h2>
                   <p>
-                    Ancient Venice is an interactive guide to the city’s historic landmarks and cultural
-                    records. Explore the map, build a walk through the places that interest you, and uncover
-                    the research behind each location.
+                    {easyMode
+                      ? 'Find a place on the map, plan a walk, or open a story to learn about Venice.'
+                      : <>Ancient Venice is an interactive guide to the city’s historic landmarks and cultural
+                        records. Explore the map, build a walk through the places that interest you, and uncover
+                        the research behind each location.</>}
                   </p>
                   <div className="home-actions">
                     <button type="button" onClick={openStopPicker} className="home-primary-action">
-                      Plan a walking route <Icon name="arrow" size={16} />
+                      {easyMode ? 'Plan a walk' : 'Plan a walking route'} <Icon name="arrow" size={16} />
                     </button>
                     <button type="button" onClick={() => setActiveMode('research-hub')} className="home-secondary-action">
-                      Explore Data
+                      {easyMode ? 'Explore places' : 'Explore Data'}
                     </button>
                   </div>
                 </div>
@@ -2462,18 +2679,18 @@
               <section className="home-features" aria-label="What you can explore">
                 <article>
                   <span className="home-feature-number">01</span>
-                  <h3>Build your own walk</h3>
-                  <p>Choose up to five landmarks, set a starting point, and get a walking route through the city.</p>
+                  <h3>{easyMode ? 'Pick places' : 'Build your own walk'}</h3>
+                  <p>{easyMode ? 'Choose places you would like to visit.' : 'Choose up to five landmarks, set a starting point, and get a walking route through the city.'}</p>
                 </article>
                 <article>
                   <span className="home-feature-number">02</span>
-                  <h3>Explore on the map</h3>
-                  <p>Select a landmark or research location to open its history, location record, and audio narration.</p>
+                  <h3>{easyMode ? 'Find places' : 'Explore on the map'}</h3>
+                  <p>{easyMode ? 'Tap a place to see its story.' : 'Select a landmark or research location to open its history, location record, and audio narration.'}</p>
                 </article>
                 <article>
                   <span className="home-feature-number">03</span>
-                  <h3>Explore the Data</h3>
-                  <p>Browse landmarks, churches, guilds, doges, inscriptions, and the Venice history timeline.</p>
+                  <h3>{easyMode ? 'Learn something new' : 'Explore the Data'}</h3>
+                  <p>{easyMode ? 'Discover old buildings, objects, and stories from Venice.' : 'Browse landmarks, churches, guilds, doges, inscriptions, and the Venice history timeline.'}</p>
                 </article>
               </section>
             </main>
@@ -2615,6 +2832,29 @@
                       {selectedDataRecord.record.island && (
                         <p><strong>Island:</strong> {selectedDataRecord.record.island}</p>
                       )}
+                      {selectedDataRecord.record.wellheadCode && (
+                        <section className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+                          <h3 className="font-bold uppercase text-amber-900">Wellhead survey</h3>
+                          {selectedDataRecord.record.wellheadCode && <p className="mt-1"><strong>Code:</strong> {selectedDataRecord.record.wellheadCode}</p>}
+                          {selectedDataRecord.record.conditionAssessment && <p><strong>Condition:</strong> {selectedDataRecord.record.conditionAssessment}</p>}
+                          {selectedDataRecord.record.damagesPresent && <p><strong>Observed damage:</strong> {selectedDataRecord.record.damagesPresent}</p>}
+                          {selectedDataRecord.record.graffitiComparison && <p><strong>Graffiti comparison:</strong> {selectedDataRecord.record.graffitiComparison}</p>}
+                          {selectedDataRecord.record.trafficDensity && <p><strong>Pedestrian traffic:</strong> {selectedDataRecord.record.trafficDensity}</p>}
+                          {selectedDataRecord.record.hasLid && <p><strong>Cistern lid:</strong> {selectedDataRecord.record.hasLid}</p>}
+                          {selectedDataRecord.record.accessibility && <p><strong>Reachable:</strong> {selectedDataRecord.record.accessibility}</p>}
+                          {selectedDataRecord.record.supplementalFeatures && <p><strong>Supplemental features:</strong> {selectedDataRecord.record.supplementalFeatures}</p>}
+                          {selectedDataRecord.record.surveyorFieldNotes && <p><strong>Survey notes:</strong> {selectedDataRecord.record.surveyorFieldNotes}</p>}
+                          {selectedDataRecord.record.dateCollected && <p><strong>Surveyed:</strong> {selectedDataRecord.record.dateCollected}</p>}
+                          {(selectedDataRecord.record.surveyObjectId || selectedDataRecord.record.globalId
+                            || selectedDataRecord.record.creator) && (
+                            <p className="border-t border-amber-200 pt-2 break-all">
+                              <strong>Survey record:</strong> {selectedDataRecord.record.surveyObjectId || 'No ObjectID'}
+                              {selectedDataRecord.record.globalId && <> · {selectedDataRecord.record.globalId}</>}
+                              {selectedDataRecord.record.creator && <> · {selectedDataRecord.record.creator}</>}
+                            </p>
+                          )}
+                        </section>
+                      )}
                       {selectedDataRecord.record.originalText && (
                         <p><strong>Original inscription:</strong> {selectedDataRecord.record.originalText}</p>
                       )}
@@ -2675,17 +2915,28 @@
                 <header className="stop-picker-header">
                   <div>
                     <span>ROUTE BUILDER</span>
-                    <h2 id="stop-picker-title">Choose your locations</h2>
-                    <p>Select 1–5 landmarks for your walk. You can change them whenever you like.</p>
+                    <h2 id="stop-picker-title">{easyMode ? 'Pick places for your walk' : 'Choose your locations'}</h2>
+                    <p>
+                      {easyMode
+                        ? 'Choose up to five places. Turn on boats to visit places on other islands.'
+                        : 'Select 1–5 landmarks for your walk. You can change them whenever you like.'}
+                    </p>
                   </div>
                   <button type="button" onClick={closeStopPicker} aria-label="Close location chooser">✕</button>
                 </header>
+                {easyMode && (
+                  <label className="stop-picker-search">
+                    <span className="sr-only">Find a place by name or neighborhood</span>
+                    <input
+                      type="search"
+                      value={stopPickerSearch}
+                      onChange={(event) => setStopPickerSearch(event.target.value)}
+                      placeholder="Find a place..."
+                    />
+                  </label>
+                )}
                 <div className="stop-picker-list">
-                  {VENICE_SITES
-                    .filter((site) => site.type !== 'submerged'
-                      && isWithinBuiltYearRange(site)
-                      && (useBoats || !site.requiresBoat || draftStopIds.includes(site.id)))
-                    .map((site) => {
+                  {availableStopOptions.map((site) => {
                     const isSelected = draftStopIds.includes(site.id);
                     const requiresUnavailableBoat = !useBoats && site.requiresBoat;
                     const isUnavailable = accessibleOnly && !site.accessibleStepFree;
@@ -2705,11 +2956,16 @@
                         <span className="stop-picker-number">{isSelected ? draftStopIds.indexOf(site.id) + 1 : '＋'}</span>
                         <span className="stop-picker-location">
                           <span>{site.name}</span>
-                          <small>{requiresUnavailableBoat ? 'Boat required · deselect to remove' : `${site.sestiere} · ${site.accessibleStepFree ? 'Step-free access' : 'Steps'}`}</small>
+                          <small>{requiresUnavailableBoat
+                            ? 'Boat required · deselect to remove'
+                            : `${site.sestiere} · ${site.requiresBoat ? 'boat connection required' : site.accessibleStepFree ? 'step-free access' : 'steps'}`}</small>
                         </span>
                       </label>
                     );
                   })}
+                  {availableStopOptions.length === 0 && (
+                    <p className="stop-picker-no-results">No places found. Try another name.</p>
+                  )}
                 </div>
                 <footer className="stop-picker-footer">
                   <span aria-live="polite">
