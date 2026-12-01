@@ -5,6 +5,7 @@ import math
 import os
 import time
 from datetime import date
+from functools import lru_cache
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -18,6 +19,15 @@ ROUTING_URL = os.environ.get(
     "VENICE_ROUTING_URL",
     "https://valhalla1.openstreetmap.de/route",
 )
+CIVIC_DISTRICT_LABELS = {
+    "CN": "Cannaregio",
+    "CS": "Castello",
+    "DD": "Dorsoduro",
+    "GD": "Giudecca",
+    "SC": "Santa Croce",
+    "SM": "San Marco",
+    "SP": "San Polo",
+}
 
 
 class VeniceHTTPServer(ThreadingHTTPServer):
@@ -27,6 +37,11 @@ class VeniceHTTPServer(ThreadingHTTPServer):
 def load_records(filename):
     with (DATA_DIR / filename).open(encoding="utf-8") as data_file:
         return json.load(data_file)
+
+
+@lru_cache(maxsize=1)
+def load_civic_addresses():
+    return load_records("civici.json")
 
 
 def load_historical_locations(filename, dataset_name, id_prefix, additional_fields=None):
@@ -229,6 +244,106 @@ def load_wellheads():
     )
 
 
+def load_industrial_giudecca_heritage():
+    locations = load_historical_locations(
+        "industrial_giudecca_heritage.csv",
+        "Giudecca industrial heritage",
+        "giudecca-industrial",
+        {
+            "buildingId": "Building ID",
+            "factoryId": "Factory ID",
+            "englishName": "English Name",
+            "italianName": "Italian Name",
+            "operatingPeriod": "Operating Period",
+            "closingReason": "Closing Reason",
+            "productsManufactured": "Products Manufactured",
+            "currentUse": "Current Use / New Purpose",
+            "historicalMapReference": "Historical Map Reference (1981 / Lando)",
+            "citation": "IQP Source Citation",
+        },
+    )
+    for location in locations:
+        location.update(
+            {
+                "type": "industrial",
+                "collectionLabel": "Giudecca Industrial Heritage",
+                "routeGroup": "Giudecca Industrial Heritage",
+                "category": "Industrial heritage",
+                "era": location["operatingPeriod"],
+                "dateConstructed": location["yearFounded"],
+                "genre": ["Maritime/Lagoon", "Everyday Life", "Guilds & Glass"],
+                "requiresBoat": True,
+                "accessibleStepFree": False,
+                "accessibilityStatus": "Access not surveyed",
+            }
+        )
+    return locations
+
+
+def load_lagoon_archaeology_sites():
+    locations = load_historical_locations(
+        "v24e_lagoon_archaeology_sites.csv",
+        "lagoon archaeology",
+        "lagoon-archaeology",
+        {
+            "catalogueNumber": "Catalogue Number (Sito ID)",
+            "historicalEpoch": "Historical Epoch",
+            "structureSymbolType": "Structure / Symbol Type",
+            "archaeologicalInterpretation": "Archaeological Interpretation (Column V Full Text)",
+            "excavationFinds": "Excavation Finds",
+            "environment": "Environment (Urban vs Non-Urban)",
+            "waterLevelContext": "Water Level Context",
+            "leadArchaeologist": "Lead Archaeologist",
+            "dateOfExcavation": "Date of Excavation",
+            "coordinateDerivationSource": "Coordinate Derivation Source",
+            "datasetSource": "IQP Dataset Source",
+        },
+    )
+    for location in locations:
+        location.update(
+            {
+                "type": "archaeology",
+                "collectionLabel": "Lagoon Archaeology",
+                "routeGroup": "Lagoon Archaeology",
+                "category": location["structureSymbolType"],
+                "era": location["historicalEpoch"],
+                "dateConstructed": location["yearFounded"],
+                "genre": ["Maritime/Lagoon", "Early Settlement"],
+                "requiresBoat": location["island"].casefold()
+                not in {"venice (main island)", "main island"},
+                "accessibleStepFree": False,
+                "accessibilityStatus": "Site access not surveyed",
+            }
+        )
+    return locations
+
+
+def load_tour_route_locations():
+    return [
+        *load_records("sites.json"),
+        *load_industrial_giudecca_heritage(),
+        *load_lagoon_archaeology_sites(),
+    ]
+
+
+def get_route_island(site):
+    island = site.get("island")
+    if not island and site.get("requiresBoat"):
+        island = site.get("sestiere")
+    normalized = str(island or "").strip().casefold()
+    if normalized in {"", "main island", "venice (main island)", "venice"}:
+        return "venice-main"
+    return normalized
+
+
+def route_requires_boat(route_sites):
+    return any(
+        (from_site.get("requiresBoat") or to_site.get("requiresBoat"))
+        and get_route_island(from_site) != get_route_island(to_site)
+        for from_site, to_site in zip(route_sites, route_sites[1:])
+    )
+
+
 def load_venice_history(month=None, day=None):
     if (month is None) != (day is None):
         raise ValueError("Provide both a month and day, or neither.")
@@ -308,12 +423,13 @@ def load_venice_history_timeline():
 
 
 def build_route(stop_ids, accessible_only=False, use_boats=True):
-    sites = load_records("sites.json")
-    sites_by_id = {site["id"]: site for site in sites}
+    sites_by_id = {
+        site["id"]: site for site in load_records("sites.json")
+    }
     if not isinstance(use_boats, bool):
         raise ValueError("The boat preference must be true or false.")
     if not isinstance(stop_ids, list) or not 1 <= len(stop_ids) <= 5:
-        raise ValueError("Select between 1 and 5 landmarks for your walking route.")
+        raise ValueError("Select between 1 and 5 locations for your walking route.")
     if any(not isinstance(site_id, str) or site_id not in sites_by_id for site_id in stop_ids):
         raise ValueError("Choose valid landmarks from the current site list.")
     if len(set(stop_ids)) != len(stop_ids):
@@ -322,9 +438,11 @@ def build_route(stop_ids, accessible_only=False, use_boats=True):
     route_sites = [sites_by_id[site_id] for site_id in stop_ids]
     if any(site["type"] == "submerged" for site in route_sites):
         raise ValueError("Protected submerged archaeology cannot be added as a walking stop.")
-    if not use_boats and any(site.get("requiresBoat", False) for site in route_sites):
-        raise ValueError("This route includes a landmark that requires a boat. Turn on boat connections or choose another landmark.")
-    if accessible_only and any(not site["accessibleStepFree"] for site in route_sites):
+    if not use_boats and route_requires_boat(route_sites):
+        raise ValueError("This route crosses between islands and requires a boat connection.")
+    if accessible_only and any(
+        not site.get("accessibleStepFree", False) for site in route_sites
+    ):
         raise ValueError("Every selected landmark must be marked step-free.")
 
     return stop_ids
@@ -356,40 +474,160 @@ def decode_polyline(encoded, precision=6):
     return coordinates
 
 
-def get_walkable_route(stop_ids, accessible_only=False, start_location=None, use_boats=True):
-    build_route(stop_ids, accessible_only, use_boats)
-    if start_location is not None:
+def validate_route_coordinates(point, label):
+    if not isinstance(point, dict):
+        raise ValueError(f"The {label} waypoint is invalid.")
+    try:
+        latitude = float(point.get("lat"))
+        longitude = float(point.get("lng"))
+    except (OverflowError, TypeError, ValueError) as error:
+        raise ValueError(f"The {label} waypoint has invalid coordinates.") from error
+    if (
+        isinstance(point.get("lat"), bool)
+        or isinstance(point.get("lng"), bool)
+        or not math.isfinite(latitude)
+        or not math.isfinite(longitude)
+        or not -90 <= latitude <= 90
+        or not -180 <= longitude <= 180
+    ):
+        raise ValueError(f"The {label} waypoint has invalid coordinates.")
+    return latitude, longitude
+
+
+def resolve_route_waypoints(waypoints, accessible_only=False):
+    if not isinstance(waypoints, list) or not 2 <= len(waypoints) <= 5:
+        raise ValueError("Choose between two and five route points, including a start and destination.")
+    if not isinstance(accessible_only, bool):
+        raise ValueError("The step-free preference must be true or false.")
+
+    sites_by_id = {site["id"]: site for site in load_records("sites.json")}
+    civic_data = None
+    resolved = []
+    seen_ids = set()
+
+    for index, waypoint in enumerate(waypoints):
+        if not isinstance(waypoint, dict):
+            raise ValueError("Each route point must be an object.")
+        kind = waypoint.get("kind")
+        if kind == "landmark":
+            site_id = waypoint.get("id")
+            site = sites_by_id.get(site_id) if isinstance(site_id, str) else None
+            if not site or site.get("type") == "submerged":
+                raise ValueError("Choose a valid, walkable landmark.")
+            if accessible_only and not site.get("accessibleStepFree", False):
+                raise ValueError("Every selected landmark must be marked step-free.")
+            point = {**site, "routePointKind": "landmark"}
+        elif kind == "civic-address":
+            if accessible_only:
+                raise ValueError("Step-free access has not been verified for civic addresses.")
+            district_code = waypoint.get("districtCode")
+            number = waypoint.get("number")
+            suffix = waypoint.get("suffix")
+            if (
+                not isinstance(district_code, str)
+                or district_code not in CIVIC_DISTRICT_LABELS
+                or not isinstance(number, str)
+                or not number.isdigit()
+                or len(number) > 5
+                or not isinstance(suffix, str)
+                or len(suffix) > 16
+            ):
+                raise ValueError("The civic address is invalid.")
+            normalized_number = number.zfill(5)
+            if civic_data is None:
+                civic_data = load_civic_addresses()
+            address = (
+                civic_data.get(district_code, {})
+                .get(normalized_number, {})
+                .get(suffix)
+            )
+            if not isinstance(address, dict):
+                raise ValueError("That civic address was not found.")
+            latitude, longitude = validate_route_coordinates(address, "civic address")
+            readable_number = str(int(normalized_number))
+            suffix_text = "" if suffix == "_" else suffix
+            point = {
+                "id": f"civic:{district_code}:{normalized_number}:{suffix}",
+                "name": f"{CIVIC_DISTRICT_LABELS[district_code]} {readable_number}{suffix_text}",
+                "lat": latitude,
+                "lng": longitude,
+                "sestiere": CIVIC_DISTRICT_LABELS[district_code],
+                "routePointKind": "civic-address",
+            }
+        elif kind == "current-location":
+            if index != 0:
+                raise ValueError("Current location must be the first route point.")
+            latitude, longitude = validate_route_coordinates(waypoint, "current location")
+            point = {
+                "id": "current-location",
+                "name": "Your location",
+                "lat": latitude,
+                "lng": longitude,
+                "routePointKind": "current-location",
+            }
+        else:
+            raise ValueError("Each route point must be a landmark, civic address, or current location.")
+
+        if point["id"] in seen_ids:
+            raise ValueError("A route point can only appear once.")
+        seen_ids.add(point["id"])
+        resolved.append(point)
+
+    return resolved
+
+
+def get_walkable_route(
+    stop_ids, accessible_only=False, start_location=None, use_boats=True, route_waypoints=None
+):
+    if not isinstance(use_boats, bool):
+        raise ValueError("The boat connection preference must be true or false.")
+    if route_waypoints is None:
+        build_route(stop_ids, accessible_only, use_boats)
+    else:
+        if start_location is not None:
+            raise ValueError("Choose either route points or a separate starting location.")
+        route_points = resolve_route_waypoints(route_waypoints, accessible_only)
+        stop_ids = [
+            point["id"]
+            for point in route_points
+            if point["routePointKind"] != "current-location"
+        ]
+
+    if route_waypoints is None and start_location is not None:
         if not isinstance(start_location, dict):
             raise ValueError("The route starting location is invalid.")
-        try:
-            latitude = float(start_location.get("lat"))
-            longitude = float(start_location.get("lng"))
-        except (OverflowError, TypeError, ValueError) as error:
-            raise ValueError(
-                "The route starting location has invalid coordinates."
-            ) from error
-        if (
-            isinstance(start_location.get("lat"), bool)
-            or isinstance(start_location.get("lng"), bool)
-            or not math.isfinite(latitude)
-            or not math.isfinite(longitude)
-            or not -90 <= latitude <= 90
-            or not -180 <= longitude <= 180
-        ):
-            raise ValueError("The route starting location has invalid coordinates.")
+        latitude, longitude = validate_route_coordinates(
+            start_location, "starting location"
+        )
         start_location = {"lat": latitude, "lng": longitude}
-    elif len(stop_ids) == 1:
+    elif route_waypoints is None and len(stop_ids) == 1:
         raise ValueError(
             "A single-stop route needs a starting location. Enable “Start from my current location”."
         )
 
-    sites_by_id = {site["id"]: site for site in load_records("sites.json")}
-    route_sites = [sites_by_id[site_id] for site_id in stop_ids]
-    route_points = (
-        [{"lat": start_location["lat"], "lng": start_location["lng"]}]
-        if start_location is not None
-        else []
-    ) + route_sites
+    if route_waypoints is None:
+        sites_by_id = {
+            site["id"]: site for site in load_records("sites.json")
+        }
+        route_sites = [
+            {**sites_by_id[site_id], "routePointKind": "landmark"}
+            for site_id in stop_ids
+        ]
+        route_points = (
+            [{
+                "id": "current-location",
+                "name": "Your location",
+                "lat": start_location["lat"],
+                "lng": start_location["lng"],
+                "routePointKind": "current-location",
+            }]
+            if start_location is not None
+            else []
+        ) + route_sites
+    started_from_current_location = (
+        bool(route_points)
+        and route_points[0]["routePointKind"] == "current-location"
+    )
     payload = {
         "locations": [
             {"lat": point["lat"], "lon": point["lng"], "radius": 100}
@@ -440,7 +678,7 @@ def get_walkable_route(stop_ids, accessible_only=False, start_location=None, use
     legs = trip.get("legs", [])
     if not isinstance(legs, list) or len(legs) != len(route_points) - 1:
         raise RuntimeError(
-            "A walkable path could not be found from the starting location through every selected landmark. "
+            "A walkable path could not be found through every selected route point. "
             "Try a different stop or turn off the step-free filter."
         )
     trip_summary = trip.get("summary", {})
@@ -491,6 +729,7 @@ def get_walkable_route(stop_ids, accessible_only=False, start_location=None, use
                 "fromId": from_site.get("id", "current-location"),
                 "fromName": from_site.get("name", "Your location"),
                 "toId": to_site["id"],
+                "toName": to_site["name"],
                 "geometry": geometry,
                 "distanceKm": distance_km,
                 "durationMinutes": math.ceil(duration_seconds / 60),
@@ -509,10 +748,18 @@ def get_walkable_route(stop_ids, accessible_only=False, start_location=None, use
         raise RuntimeError("The pedestrian router returned invalid route summary details.")
     return {
         "route": stop_ids,
+        "routePoints": [
+            {
+                key: point[key]
+                for key in ("id", "name", "lat", "lng", "routePointKind", "sestiere")
+                if key in point
+            }
+            for point in route_points
+        ],
         "legs": route_legs,
         "distanceKm": distance_km,
         "durationMinutes": math.ceil(duration_seconds / 60),
-        "startedFromCurrentLocation": start_location is not None,
+        "startedFromCurrentLocation": started_from_current_location,
         "routingProvider": "OpenStreetMap pedestrian network via Valhalla",
     }
 
@@ -556,6 +803,52 @@ class VeniceRequestHandler(SimpleHTTPRequestHandler):
             )
         if path == "/api/sites":
             return self.send_json(load_records("sites.json"))
+        if path == "/api/civic-addresses":
+            query = parse_qs(parsed_url.query)
+            district_codes = query.get("districtCode", [])
+            numbers = query.get("number", [])
+            if (
+                len(district_codes) != 1
+                or district_codes[0] not in CIVIC_DISTRICT_LABELS
+                or len(numbers) != 1
+                or not numbers[0].isdigit()
+                or len(numbers[0]) > 5
+            ):
+                return self.send_json(
+                    {"error": "Choose a district and a civic number."}, 400
+                )
+            district_code = district_codes[0]
+            number = numbers[0].zfill(5)
+            matches = (
+                load_civic_addresses()
+                .get(district_code, {})
+                .get(number, {})
+            )
+            addresses = []
+            if isinstance(matches, dict):
+                for suffix in sorted(matches, key=lambda value: (value != "_", value)):
+                    address = matches[suffix]
+                    latitude, longitude = validate_route_coordinates(
+                        address, "civic address"
+                    )
+                    suffix_text = "" if suffix == "_" else suffix
+                    addresses.append(
+                        {
+                            "id": f"civic:{district_code}:{number}:{suffix}",
+                            "name": (
+                                f"{CIVIC_DISTRICT_LABELS[district_code]} "
+                                f"{int(number)}{suffix_text}"
+                            ),
+                            "districtCode": district_code,
+                            "sestiere": CIVIC_DISTRICT_LABELS[district_code],
+                            "number": number,
+                            "suffix": suffix,
+                            "lat": latitude,
+                            "lng": longitude,
+                            "routePointKind": "civic-address",
+                        }
+                    )
+            return self.send_json({"addresses": addresses})
         if path == "/api/fountains":
             return self.send_json(load_records("fountains.json"))
         if path == "/api/churches":
@@ -570,8 +863,12 @@ class VeniceRequestHandler(SimpleHTTPRequestHandler):
             return self.send_json(load_tassini_heritage())
         if path == "/api/wellheads":
             return self.send_json(load_wellheads())
+        if path == "/api/industrial-giudecca-heritage":
+            return self.send_json(load_industrial_giudecca_heritage())
+        if path == "/api/lagoon-archaeology":
+            return self.send_json(load_lagoon_archaeology_sites())
         if path == "/api/geojson":
-            sites = load_records("sites.json")
+            sites = load_tour_route_locations()
             return self.send_json(
                 {
                     "type": "FeatureCollection",
@@ -580,14 +877,21 @@ class VeniceRequestHandler(SimpleHTTPRequestHandler):
                         {
                             "type": "Feature",
                             "properties": {
-                                key: site[key]
+                                key: site.get(key)
                                 for key in (
                                     "id",
                                     "name",
                                     "sestiere",
+                                    "district",
+                                    "island",
                                     "category",
                                     "era",
                                     "dateConstructed",
+                                    "collectionLabel",
+                                    "catalogueNumber",
+                                    "historicalEpoch",
+                                    "structureSymbolType",
+                                    "waterLevelContext",
                                 )
                             },
                             "geometry": {
@@ -612,18 +916,39 @@ class VeniceRequestHandler(SimpleHTTPRequestHandler):
             if not isinstance(request, dict):
                 return self.send_json({"error": "Route request must be a JSON object."}, 400)
             stop_ids = request.get("stopIds")
+            route_waypoints = request.get("routePoints")
             accessible_only = request.get("accessibleOnly", False)
             start_location = request.get("startLocation")
             use_boats = request.get("useBoats", True)
+            has_route_points = "routePoints" in request
             if (
-                not isinstance(stop_ids, list)
-                or not isinstance(accessible_only, bool)
+                not isinstance(accessible_only, bool)
                 or not isinstance(use_boats, bool)
-                or ("startLocation" in request and not isinstance(start_location, dict))
+                or (
+                    has_route_points
+                    and (
+                        not isinstance(route_waypoints, list)
+                        or "stopIds" in request
+                        or "startLocation" in request
+                    )
+                )
+                or (
+                    not has_route_points
+                    and (
+                        not isinstance(stop_ids, list)
+                        or ("startLocation" in request and not isinstance(start_location, dict))
+                    )
+                )
             ):
                 return self.send_json({"error": "Invalid route request."}, 400)
             return self.send_json(
-                get_walkable_route(stop_ids, accessible_only, start_location, use_boats)
+                get_walkable_route(
+                    stop_ids if not has_route_points else [],
+                    accessible_only,
+                    start_location,
+                    use_boats,
+                    route_waypoints if has_route_points else None,
+                )
             )
         except (json.JSONDecodeError, UnicodeDecodeError):
             return self.send_json({"error": "Request body must contain valid JSON."}, 400)
