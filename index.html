@@ -14,7 +14,7 @@
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-  <link rel="stylesheet" href="./styles.css?v=9" />
+  <link rel="stylesheet" href="./styles.css?v=11" />
 </head>
 <body class="bg-[#F9F6F0] text-[#1A252C]">
   <div id="root"></div>
@@ -66,6 +66,16 @@
         Math.sin(toRad(lat2 - lat1) / 2) ** 2 +
         Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(toRad(lon2 - lon1) / 2) ** 2;
       return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+    }
+
+    function formatHistoricalEventDate(event) {
+      const day = Number(event.day);
+      const lastTwoDigits = day % 100;
+      const suffix = lastTwoDigits >= 11 && lastTwoDigits <= 13
+        ? 'th'
+        : ({ 1: 'st', 2: 'nd', 3: 'rd' }[day % 10] || 'th');
+      const month = event.dateDisplay.replace(/\s+\d+$/, '');
+      return `On ${month} ${day}${suffix}, ${event.year}`;
     }
 
     function getConstructionYearRange(record) {
@@ -442,7 +452,12 @@
       const [easyMode, setEasyMode] = useState(
         () => window.localStorage.getItem('venice-kid-friendly-mode') === 'true'
       );
+      const [textSize, setTextSize] = useState(() => {
+        const savedTextSize = window.localStorage.getItem('venice-text-size');
+        return ['standard', 'large', 'largest'].includes(savedTextSize) ? savedTextSize : 'standard';
+      });
       const [activeMode, setActiveMode] = useState('home');
+      const [activeUtilityPanel, setActiveUtilityPanel] = useState(null);
       const [showTodayHistoryPopup, setShowTodayHistoryPopup] = useState(false);
       const [todayHistoryEvent, setTodayHistoryEvent] = useState(null);
       const [historyTimeline, setHistoryTimeline] = useState([]);
@@ -496,6 +511,8 @@
       const [routeLegs, setRouteLegs] = useState([]);
       const [routeSummary, setRouteSummary] = useState(null);
       const [isBuildingRoute, setIsBuildingRoute] = useState(false);
+      const [draggedStopId, setDraggedStopId] = useState(null);
+      const [dragOverStopId, setDragOverStopId] = useState(null);
       const [mapStatusText, setMapStatusText] = useState('Loading the Data catalog...');
 
       const [searchQuery, setSearchQuery] = useState('');
@@ -510,7 +527,9 @@
       const [selectedChurch, setSelectedChurch] = useState(null);
       const [selectedResearchLocation, setSelectedResearchLocation] = useState(null);
       const [showGoogleEmbedModal, setShowGoogleEmbedModal] = useState(false);
-      const [highContrast, setHighContrast] = useState(false);
+      const [highContrast, setHighContrast] = useState(
+        () => window.localStorage.getItem('venice-high-contrast') === 'true'
+      );
 
       const [isPlayingAudio, setIsPlayingAudio] = useState(false);
       const [audioProgress, setAudioProgress] = useState(0);
@@ -533,6 +552,24 @@
       useEffect(() => {
         window.localStorage.setItem('venice-kid-friendly-mode', String(easyMode));
       }, [easyMode]);
+
+      useEffect(() => {
+        document.documentElement.dataset.textSize = textSize;
+        window.localStorage.setItem('venice-text-size', textSize);
+      }, [textSize]);
+
+      useEffect(() => {
+        window.localStorage.setItem('venice-high-contrast', String(highContrast));
+      }, [highContrast]);
+
+      useEffect(() => {
+        if (!activeUtilityPanel) return undefined;
+        const handleKeyDown = (event) => {
+          if (event.key === 'Escape') setActiveUtilityPanel(null);
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+      }, [activeUtilityPanel]);
 
       useEffect(() => {
         const updateLayout = () => setCompactLayout(window.matchMedia('(max-width: 1023px)').matches);
@@ -999,6 +1036,23 @@
         });
         clearActiveRoute();
         setMapStatusText("Route stops updated.");
+      };
+      const reorderRouteStops = (stopId, targetId) => {
+        const sourceIndex = selectedStopIds.indexOf(stopId);
+        const targetIndex = selectedStopIds.indexOf(targetId);
+        if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) return;
+        const reorderedStopIds = [...selectedStopIds];
+        const [movedStopId] = reorderedStopIds.splice(sourceIndex, 1);
+        reorderedStopIds.splice(targetIndex, 0, movedStopId);
+        setSelectedStopIds(reorderedStopIds);
+        clearActiveRoute();
+        setMapStatusText("Route order updated.");
+      };
+      const moveRouteStop = (stopId, offset) => {
+        const sourceIndex = selectedStopIds.indexOf(stopId);
+        const targetId = selectedStopIds[sourceIndex + offset];
+        if (sourceIndex < 0 || !targetId) return;
+        reorderRouteStops(stopId, targetId);
       };
       const handleCivicAddressSearch = async (event) => {
         event.preventDefault();
@@ -1942,16 +1996,25 @@
               ))}
             </nav>
 
-            {/* ROUTE AND ACCESSIBILITY ACTIONS */}
+            {/* HELP, SETTINGS, AND MAP ACTIONS */}
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                className={`kid-mode-toggle ${easyMode ? 'kid-mode-toggle--active' : ''}`}
-                onClick={() => setEasyMode((enabled) => !enabled)}
-                aria-pressed={easyMode}
-                aria-label={`Kid-friendly mode ${easyMode ? 'on' : 'off'}`}
+                className="topbar-utility-button"
+                onClick={() => setActiveUtilityPanel('help')}
+                aria-haspopup="dialog"
+                aria-expanded={activeUtilityPanel === 'help'}
               >
-                {easyMode ? 'Kid-friendly: On' : 'Kid-friendly mode'}
+                Help
+              </button>
+              <button
+                type="button"
+                className="topbar-utility-button"
+                onClick={() => setActiveUtilityPanel('settings')}
+                aria-haspopup="dialog"
+                aria-expanded={activeUtilityPanel === 'settings'}
+              >
+                Settings
               </button>
               {activeMode !== 'research-hub' && (
               <a
@@ -1963,12 +2026,6 @@
                 Google Maps <Icon name="arrow" size={14} />
               </a>
               )}
-              <button
-                onClick={() => setHighContrast(!highContrast)}
-                className={`px-2 py-1.5 rounded-lg border text-xs font-semibold ${highContrast ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200 border-slate-600'}`}
-              >
-                AA+
-              </button>
             </div>
           </header>
 
@@ -2226,14 +2283,14 @@
                   </label>
                   </details>
 
-                  <section className="route-landmark-section">
-                  <header>
+                  <details className="route-landmark-section" open>
+                  <summary>
                     <div>
                       <h3>Plan your route</h3>
                       <p>Set A and B. Add stops.</p>
                     </div>
                     <span>{draftRoutePoints.length}/5</span>
-                  </header>
+                  </summary>
                   <div className="route-location-toggle">
                     <label className="route-setting-toggle">
                       <span>Start from my current location</span>
@@ -2348,13 +2405,16 @@
                       <p className="route-landmark-empty">No matching landmarks.</p>
                     )}
                   </div>
-                  </section>
+                  </details>
 
                   <div className="selected-stops-card">
                   <div className="selected-stops-heading">
                     <div>
                       <h3>{easyMode ? 'Your walk' : 'Selected stops'}</h3>
                       <p>{draftRoutePoints.length}/5 route points</p>
+                      {selectedStopIds.length > 1 && (
+                        <p className="selected-stops-reorder-hint">Drag or use arrows.</p>
+                      )}
                     </div>
                     <Icon name="pin" size={18} />
                   </div>
@@ -2367,8 +2427,26 @@
                           : index === draftRoutePoints.length - 1
                             ? 'B · Destination'
                             : `Stop ${index}`;
+                        const selectedStopIndex = selectedStopIds.indexOf(point.id);
                         return (
-                          <li key={point.id}>
+                          <li
+                            key={point.id}
+                            className={`selected-stop-row ${dragOverStopId === point.id ? 'selected-stop-row--drag-over' : ''}`}
+                            onDragOver={(event) => {
+                              if (isCurrentLocation) return;
+                              event.preventDefault();
+                              if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+                              setDragOverStopId(point.id);
+                            }}
+                            onDrop={(event) => {
+                              if (isCurrentLocation) return;
+                              event.preventDefault();
+                              const sourceId = event.dataTransfer.getData('text/plain') || draggedStopId;
+                              if (sourceId) reorderRouteStops(sourceId, point.id);
+                              setDraggedStopId(null);
+                              setDragOverStopId(null);
+                            }}
+                          >
                             <span className="selected-stop-number">{index + 1}</span>
                             <span className="selected-stop-details">
                               <span className="selected-stop-role">{role}</span>
@@ -2378,14 +2456,53 @@
                               </span>
                             </span>
                             {!isCurrentLocation && (
-                              <button
-                                type="button"
-                                className="selected-stop-remove"
-                                onClick={() => handleRouteStopToggle(point)}
-                                aria-label={`Remove ${point.name}`}
-                              >
-                                Remove
-                              </button>
+                              <span className="selected-stop-actions">
+                                <span
+                                  className="selected-stop-drag-handle"
+                                  draggable="true"
+                                  onDragStart={(event) => {
+                                    event.dataTransfer.effectAllowed = 'move';
+                                    event.dataTransfer.setData('text/plain', point.id);
+                                    setDraggedStopId(point.id);
+                                  }}
+                                  onDragEnd={() => {
+                                    setDraggedStopId(null);
+                                    setDragOverStopId(null);
+                                  }}
+                                  aria-hidden="true"
+                                  title="Drag to reorder"
+                                >
+                                  ⋮⋮
+                                </span>
+                                <button
+                                  type="button"
+                                  className="selected-stop-move"
+                                  onClick={() => moveRouteStop(point.id, -1)}
+                                  disabled={selectedStopIndex === 0}
+                                  aria-label={`Move ${point.name} up`}
+                                  title="Move up"
+                                >
+                                  ↑
+                                </button>
+                                <button
+                                  type="button"
+                                  className="selected-stop-move"
+                                  onClick={() => moveRouteStop(point.id, 1)}
+                                  disabled={selectedStopIndex === selectedStopIds.length - 1}
+                                  aria-label={`Move ${point.name} down`}
+                                  title="Move down"
+                                >
+                                  ↓
+                                </button>
+                                <button
+                                  type="button"
+                                  className="selected-stop-remove"
+                                  onClick={() => handleRouteStopToggle(point)}
+                                  aria-label={`Remove ${point.name}`}
+                                >
+                                  Remove
+                                </button>
+                              </span>
                             )}
                           </li>
                         );
@@ -3432,25 +3549,38 @@
                     </button>
                   </div>
                 </div>
-                <div className="home-route-preview" aria-hidden="true">
-                  <div className="home-route-preview-header">
-                    <span>PLAN YOUR VISIT</span>
-                    <Icon name="map" size={17} />
+                <aside className="home-daily-fact" aria-labelledby="home-daily-fact-title">
+                  <div className="home-daily-fact-header">
+                    <span>FACT OF THE DAY</span>
+                    <Icon name="clock" size={17} />
                   </div>
-                  <div className="home-route-preview-path">
-                    <span className="home-route-dot home-route-dot--start">1</span>
-                    <span className="home-route-line" />
-                    <span className="home-route-dot">2</span>
-                    <span className="home-route-line" />
-                    <span className="home-route-dot home-route-dot--end">3</span>
-                  </div>
-                  <div className="home-route-preview-stops">
-                    <span>Historic landmarks</span>
-                    <span>Walking route</span>
-                    <span>Data collections</span>
-                  </div>
-                  <p>{easyMode ? 'Pick places and see what you can discover.' : 'Choose places to visit and explore their stories along the way.'}</p>
-                </div>
+                  {todayHistoryEvent ? (
+                    <>
+                      <div className="home-daily-fact-meta">
+                        <span className="home-daily-fact-year">{todayHistoryEvent.year}</span>
+                        <time>{todayHistoryEvent.dateDisplay}</time>
+                      </div>
+                      <h3 id="home-daily-fact-title">{todayHistoryEvent.headline}</h3>
+                      {(todayHistoryEvent.category || todayHistoryEvent.location) && (
+                        <p className="home-daily-fact-context">
+                          {[todayHistoryEvent.category, todayHistoryEvent.location].filter(Boolean).join(' · ')}
+                        </p>
+                      )}
+                      <p className="home-daily-fact-text">{todayHistoryEvent.text}</p>
+                      <button
+                        type="button"
+                        className="home-daily-fact-link"
+                        onClick={() => setShowTodayHistoryPopup(true)}
+                      >
+                        Read the full story <Icon name="arrow" size={14} />
+                      </button>
+                    </>
+                  ) : (
+                    <p id="home-daily-fact-title" className="home-daily-fact-loading">
+                      Today’s Venice story is loading.
+                    </p>
+                  )}
+                </aside>
               </section>
               <section className="home-features" aria-label="What you can explore">
                 <article>
@@ -3491,7 +3621,6 @@
                     <h2 id="today-history-title" className="mt-1 text-xl font-bold" style={{ fontFamily: "'Georgia', serif" }}>
                       Today in Venice History
                     </h2>
-                    <p className="mt-1 text-xs text-slate-300">{todayHistoryEvent.dateDisplay} · A moment from the past</p>
                   </div>
                   <button
                     type="button"
@@ -3504,15 +3633,12 @@
                 </header>
                 <div className="space-y-3 overflow-y-auto p-4 sm:p-5">
                   <article className="rounded-xl border border-[#E2D9C8] bg-white p-4 shadow-sm">
-                    <div className="mb-2 flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-[#B84A39]/10 px-2.5 py-1 text-xs font-bold text-[#8F382B]">{todayHistoryEvent.year}</span>
-                      {todayHistoryEvent.category && <span className="text-[11px] font-semibold text-slate-600">{todayHistoryEvent.category}</span>}
-                      {todayHistoryEvent.location && <span className="text-[11px] text-slate-500">· {todayHistoryEvent.location}</span>}
-                    </div>
-                    <h3 className="text-sm font-bold leading-snug text-[#0F2C36]" style={{ fontFamily: "'Georgia', serif" }}>
-                      {todayHistoryEvent.headline}
+                    <h3 className="text-2xl font-bold leading-tight text-[#0F2C36] sm:text-3xl" style={{ fontFamily: "'Georgia', serif" }}>
+                      {formatHistoricalEventDate(todayHistoryEvent)}
                     </h3>
-                    <p className="mt-2 text-sm leading-relaxed text-slate-700">{todayHistoryEvent.text}</p>
+                    <p className="mt-3 text-sm leading-relaxed text-slate-700">
+                      {todayHistoryEvent.text.replace(/^On this day in \d{1,4},\s*/, '')}
+                    </p>
                     {(todayHistoryEvent.citation || todayHistoryEvent.sourceDocument) && (
                       <details className="mt-3 border-t border-[#E2D9C8] pt-2 text-xs text-slate-600">
                         <summary className="cursor-pointer font-semibold text-[#0F2C36]">Source details</summary>
@@ -3529,6 +3655,138 @@
                     className="rounded-lg bg-[#0F2C36] px-4 py-2 text-xs font-semibold text-white hover:bg-[#194554]"
                   >
                     Continue exploring
+                  </button>
+                </footer>
+              </section>
+            </div>
+          )}
+
+          {activeUtilityPanel && (
+            <div
+              className="fixed inset-0 z-[80] flex items-center justify-center bg-[#07171D]/80 p-3 backdrop-blur-sm sm:p-6"
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget) setActiveUtilityPanel(null);
+              }}
+            >
+              <section
+                className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#D4AF37]/60 bg-[#F9F6F0] text-[#1A252C] shadow-2xl"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={activeUtilityPanel === 'help' ? 'help-dialog-title' : 'settings-dialog-title'}
+                onMouseDown={(event) => event.stopPropagation()}
+              >
+                <header className="flex items-start justify-between gap-4 border-b border-[#D4AF37]/40 bg-[#0F2C36] px-5 py-4 text-white">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#D4AF37]">Ancient Venice</span>
+                    <h2
+                      id={activeUtilityPanel === 'help' ? 'help-dialog-title' : 'settings-dialog-title'}
+                      className="mt-1 text-xl font-bold"
+                      style={{ fontFamily: "'Georgia', serif" }}
+                    >
+                      {activeUtilityPanel === 'help' ? 'App guide' : 'Settings'}
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-300">
+                      {activeUtilityPanel === 'help'
+                        ? 'A quick guide to exploring Venice.'
+                        : 'Adjust display and accessibility options.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveUtilityPanel(null)}
+                    className="rounded-lg px-2.5 py-1.5 text-sm text-slate-200 hover:bg-white/10 hover:text-white"
+                    aria-label={`Close ${activeUtilityPanel === 'help' ? 'help' : 'settings'}`}
+                  >
+                    ✕
+                  </button>
+                </header>
+                <div className="utility-panel-body">
+                  {activeUtilityPanel === 'help' ? (
+                    <div className="help-guide-list">
+                      <article>
+                        <h3>Home</h3>
+                        <p>Read the daily history story, then use the buttons to plan a walk or explore records.</p>
+                      </article>
+                      <article>
+                        <h3>Route Builder</h3>
+                        <p>Choose nearby collections in Preferences and narrow results with Filters. Add 1–5 landmarks, or search for a civic address by district and number. You can start at your current location, reorder stops with drag handles or arrows, then build your route. Boat connections can be enabled for island crossings.</p>
+                      </article>
+                      <article>
+                        <h3>Near Me (GPS)</h3>
+                        <p>Use the demo pin or allow live location access to find nearby places. Adjust the search radius, or simulate a 100 m walk to explore the map.</p>
+                      </article>
+                      <article>
+                        <h3>Data</h3>
+                        <p>Search records, choose a collection, and filter by date. Open a result to read its exhibit summary, then expand the research details and sources.</p>
+                      </article>
+                      <article>
+                        <h3>Map &amp; legend</h3>
+                        <p>Open the map menu to switch map styles and show or hide map layers.</p>
+                      </article>
+                      <article>
+                        <h3>Settings</h3>
+                        <p>Choose text size, stronger contrast, or kid-friendly labels. Your choices are saved on this device.</p>
+                      </article>
+                    </div>
+                  ) : (
+                    <div className="settings-panel-content">
+                      <fieldset className="settings-size-fieldset">
+                        <legend>Text size</legend>
+                        <div className="settings-size-options">
+                          {[
+                            { value: 'standard', label: 'Standard', sample: 'Default text' },
+                            { value: 'large', label: 'Large', sample: 'A little larger' },
+                            { value: 'largest', label: 'Largest', sample: 'Much larger' }
+                          ].map((option) => (
+                            <label key={option.value} className={`settings-size-option ${textSize === option.value ? 'settings-size-option--selected' : ''}`}>
+                              <input
+                                type="radio"
+                                name="text-size"
+                                value={option.value}
+                                checked={textSize === option.value}
+                                onChange={() => setTextSize(option.value)}
+                              />
+                              <span>
+                                <strong>{option.label}</strong>
+                                <small>{option.sample}</small>
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </fieldset>
+                      <label className="settings-toggle">
+                        <span>
+                          <strong>High contrast</strong>
+                          <small>Strengthen contrast in app panels.</small>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={highContrast}
+                          onChange={(event) => setHighContrast(event.target.checked)}
+                        />
+                      </label>
+                      <label className="settings-toggle">
+                        <span>
+                          <strong>Kid-friendly mode</strong>
+                          <small>Simplify labels and hide advanced filters.</small>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={easyMode}
+                          onChange={(event) => setEasyMode(event.target.checked)}
+                        />
+                      </label>
+                      <p className="settings-saved-note">These settings are saved on this device.</p>
+                    </div>
+                  )}
+                </div>
+                <footer className="border-t border-[#E2D9C8] bg-[#F3EDE0] px-5 py-3 text-right">
+                  <button
+                    type="button"
+                    onClick={() => setActiveUtilityPanel(null)}
+                    className="rounded-lg bg-[#0F2C36] px-4 py-2 text-xs font-semibold text-white hover:bg-[#194554]"
+                  >
+                    Done
                   </button>
                 </footer>
               </section>
