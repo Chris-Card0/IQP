@@ -280,6 +280,123 @@ def load_industrial_giudecca_heritage():
     return locations
 
 
+def load_gna_archaeology_sites():
+    required_fields = (
+        "Territory Scope",
+        "Site Name",
+        "Municipality",
+        "Locality",
+        "Latitude",
+        "Longitude",
+        "Coordinate System",
+        "Coordinate Nature",
+        "Chronological Period",
+        "Category / Object",
+        "Evidence Typology",
+        "Description",
+        "Bibliography",
+        "Project or Catalog Code",
+        "Geometry Type",
+        "Positioning Precision",
+        "Original Feature ID",
+        "Source Dataset",
+        "Source File",
+    )
+    locations = []
+    with (DATA_DIR / "Venice_Locations_With_Descriptions.csv").open(
+        encoding="utf-8-sig", newline=""
+    ) as data_file:
+        reader = csv.DictReader(data_file)
+        if reader.fieldnames is None or any(
+            field not in reader.fieldnames for field in required_fields
+        ):
+            raise ValueError("The GNA archaeology dataset is missing required columns.")
+        for index, row in enumerate(reader, start=1):
+            try:
+                latitude = float(row["Latitude"])
+                longitude = float(row["Longitude"])
+            except (TypeError, ValueError) as error:
+                raise ValueError(
+                    f"The GNA archaeology dataset has invalid coordinates on row {index}."
+                ) from error
+            if (
+                not math.isfinite(latitude)
+                or not math.isfinite(longitude)
+                or not -90 <= latitude <= 90
+                or not -180 <= longitude <= 180
+            ):
+                raise ValueError(
+                    f"The GNA archaeology dataset has invalid coordinates on row {index}."
+                )
+
+            name = (row.get("Site Name") or "").strip()
+            original_feature_id = (row.get("Original Feature ID") or "").strip()
+            if not name or not original_feature_id:
+                raise ValueError(
+                    f"The GNA archaeology dataset is missing a site name or feature ID on row {index}."
+                )
+
+            municipality = (row.get("Municipality") or "").strip()
+            locality = (row.get("Locality") or "").strip()
+            territory_scope = (row.get("Territory Scope") or "").strip()
+            chronological_period = (row.get("Chronological Period") or "").strip()
+            category = (row.get("Category / Object") or "").strip()
+            description = (row.get("Description") or "").strip()
+            evidence_typology = (row.get("Evidence Typology") or "").strip()
+            bibliography = (row.get("Bibliography") or "").strip()
+            project_catalog_code = (row.get("Project or Catalog Code") or "").strip()
+            source_dataset = (row.get("Source Dataset") or "").strip()
+
+            locations.append(
+                {
+                    "id": f"gna-{original_feature_id}",
+                    "name": name,
+                    "island": municipality or territory_scope,
+                    "district": locality or municipality,
+                    "address": locality or municipality or territory_scope,
+                    "lat": latitude,
+                    "lng": longitude,
+                    "yearFounded": chronological_period,
+                    "dateConstructed": chronological_period,
+                    "description": description,
+                    "historicalContext": "",
+                    "type": "archaeology",
+                    "collectionLabel": "Lagoon Archaeology",
+                    "routeGroup": "Lagoon Archaeology",
+                    "category": category,
+                    "era": chronological_period,
+                    "genre": ["Archaeology"],
+                    "requiresBoat": False,
+                    "accessibleStepFree": False,
+                    "accessibilityStatus": "Site access not surveyed",
+                    "archaeologySource": "GNA",
+                    "territoryScope": territory_scope,
+                    "municipality": municipality,
+                    "locality": locality,
+                    "province": (row.get("Province") or "").strip(),
+                    "region": (row.get("Region") or "").strip(),
+                    "coordinateSystem": (row.get("Coordinate System") or "").strip(),
+                    "coordinateNature": (row.get("Coordinate Nature") or "").strip(),
+                    "historicalEpoch": chronological_period,
+                    "structureSymbolType": category,
+                    "archaeologicalInterpretation": description,
+                    "excavationFinds": evidence_typology,
+                    "evidenceTypology": evidence_typology,
+                    "catalogueNumber": project_catalog_code,
+                    "projectCatalogCode": project_catalog_code,
+                    "bibliography": bibliography,
+                    "citation": bibliography,
+                    "datasetSource": "GNA",
+                    "sourceDataset": source_dataset,
+                    "geometryType": (row.get("Geometry Type") or "").strip(),
+                    "positioningPrecision": (row.get("Positioning Precision") or "").strip(),
+                    "originalFeatureId": original_feature_id,
+                    "sourceFile": (row.get("Source File") or "").strip(),
+                }
+            )
+    return locations
+
+
 def load_lagoon_archaeology_sites():
     locations = load_historical_locations(
         "v24e_lagoon_archaeology_sites.csv",
@@ -313,9 +430,10 @@ def load_lagoon_archaeology_sites():
                 not in {"venice (main island)", "main island"},
                 "accessibleStepFree": False,
                 "accessibilityStatus": "Site access not surveyed",
+                "archaeologySource": "Other archaeology",
             }
         )
-    return locations
+    return [*locations, *load_gna_archaeology_sites()]
 
 
 def load_tour_route_locations():
@@ -416,6 +534,77 @@ def load_venice_history(month=None, day=None):
 
 def load_today_in_venice_history(month, day):
     return load_venice_history(month, day)[:3]
+
+
+def load_atlante_storico_pre1945_history_facts():
+    required_fields = (
+        "Month",
+        "Day",
+        "Date Display",
+        "Year",
+        "Event Title",
+        "Pop-Up Text",
+        "Detailed Historical Context",
+        "Category",
+        "Historical Location",
+        "Source Citation",
+        "Source Document",
+    )
+    events = []
+    with (DATA_DIR / "atlante_storico_pre1945_daily.csv").open(
+        encoding="utf-8-sig", newline=""
+    ) as data_file:
+        reader = csv.DictReader(data_file)
+        if reader.fieldnames is None or any(
+            field not in reader.fieldnames for field in required_fields
+        ):
+            raise ValueError(
+                "The Atlante Storico pre-1945 dataset is missing required columns."
+            )
+        for index, row in enumerate(reader, start=1):
+            try:
+                row_month = int(row["Month"])
+                row_day = int(row["Day"])
+                year = int(row["Year"])
+            except (TypeError, ValueError) as error:
+                raise ValueError(
+                    f"The Atlante Storico pre-1945 dataset has an invalid date on row {index}."
+                ) from error
+            try:
+                row_date = date(2000, row_month, row_day)
+            except ValueError as error:
+                raise ValueError(
+                    f"The Atlante Storico pre-1945 dataset has an invalid date on row {index}."
+                ) from error
+            events.append(
+                {
+                    "id": f"atlante-pre1945-{index:04}",
+                    "month": row_date.month,
+                    "day": row_date.day,
+                    "dateDisplay": row["Date Display"].strip(),
+                    "year": year,
+                    "headline": row["Event Title"].strip(),
+                    "text": row["Pop-Up Text"].strip(),
+                    "detailedContext": row["Detailed Historical Context"].strip(),
+                    "category": row["Category"].strip(),
+                    "location": row["Historical Location"].strip(),
+                    "citation": row["Source Citation"].strip(),
+                    "sourceDocument": row["Source Document"].strip(),
+                }
+            )
+    return events
+
+
+def load_atlante_storico_pre1945_daily(month, day):
+    try:
+        target_date = date(2000, month, day)
+    except (TypeError, ValueError) as error:
+        raise ValueError("The Atlante Storico date must be a valid month and day.") from error
+    return [
+        event
+        for event in load_atlante_storico_pre1945_history_facts()
+        if event["month"] == target_date.month and event["day"] == target_date.day
+    ]
 
 
 def load_venice_history_timeline():
@@ -801,6 +990,24 @@ class VeniceRequestHandler(SimpleHTTPRequestHandler):
             return self.send_json(
                 load_today_in_venice_history(target_date.month, target_date.day)
             )
+        if path == "/api/atlante-storico-pre1945-daily":
+            dates = parse_qs(parsed_url.query).get("date", [])
+            try:
+                if len(dates) != 1:
+                    raise ValueError
+                month_text, day_text = dates[0].split("-", 1)
+                target_date = date(2000, int(month_text), int(day_text))
+            except (TypeError, ValueError):
+                return self.send_json(
+                    {"error": "Provide a valid date in MM-DD format."}, 400
+                )
+            return self.send_json(
+                load_atlante_storico_pre1945_daily(
+                    target_date.month, target_date.day
+                )
+            )
+        if path == "/api/history-facts":
+            return self.send_json(load_atlante_storico_pre1945_history_facts())
         if path == "/api/sites":
             return self.send_json(load_records("sites.json"))
         if path == "/api/civic-addresses":
@@ -892,6 +1099,7 @@ class VeniceRequestHandler(SimpleHTTPRequestHandler):
                                     "historicalEpoch",
                                     "structureSymbolType",
                                     "waterLevelContext",
+                                    "archaeologySource",
                                 )
                             },
                             "geometry": {

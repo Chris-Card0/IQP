@@ -10,7 +10,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -66,6 +69,34 @@
         Math.sin(toRad(lat2 - lat1) / 2) ** 2 +
         Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(toRad(lon2 - lon1) / 2) ** 2;
       return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+    }
+
+    function getDistanceFromRouteMeters(lat, lng, routeLegs) {
+      const metersPerDegree = 111320;
+      const longitudeScale = metersPerDegree * Math.cos((lat * Math.PI) / 180);
+      let closestDistance = Infinity;
+
+      routeLegs.forEach(({ geometry }) => {
+        for (let index = 1; index < geometry.length; index += 1) {
+          const [startLat, startLng] = geometry[index - 1];
+          const [endLat, endLng] = geometry[index];
+          const startX = (startLng - lng) * longitudeScale;
+          const startY = (startLat - lat) * metersPerDegree;
+          const segmentX = (endLng - startLng) * longitudeScale;
+          const segmentY = (endLat - startLat) * metersPerDegree;
+          const segmentLengthSquared = segmentX ** 2 + segmentY ** 2;
+          const projection = segmentLengthSquared === 0
+            ? 0
+            : Math.max(0, Math.min(1, -(startX * segmentX + startY * segmentY) / segmentLengthSquared));
+          const distance = Math.hypot(
+            startX + projection * segmentX,
+            startY + projection * segmentY
+          );
+          closestDistance = Math.min(closestDistance, distance);
+        }
+      });
+
+      return Math.round(closestDistance);
     }
 
     function formatHistoricalEventDate(event) {
@@ -438,6 +469,7 @@
     let VENETIAN_WELLHEADS = [];
     let INDUSTRIAL_GIUDECCA_HERITAGE = [];
     let LAGOON_ARCHAEOLOGY_SITES = [];
+    const ARCHAEOLOGY_SOURCE_OPTIONS = ['GNA', 'Other archaeology'];
     let TOUR_ROUTE_STOPS = [];
     const PRESET_ROUTES = [
       { id: 'palaces', title: "Aristocratic Palaces to Public Museums", duration: "Santa Croce & Dorsoduro walk", stops: ['ca-pesaro', 'natural-history-fondaco', 'scuola-san-giovanni', 'ca-rezzonico', 'peggy-guggenheim'] },
@@ -458,9 +490,9 @@
       });
       const [activeMode, setActiveMode] = useState('home');
       const [activeUtilityPanel, setActiveUtilityPanel] = useState(null);
-      const [showTodayHistoryPopup, setShowTodayHistoryPopup] = useState(false);
-      const [todayHistoryEvent, setTodayHistoryEvent] = useState(null);
-      const [historyTimeline, setHistoryTimeline] = useState([]);
+      const [showAtlanteDailyPopup, setShowAtlanteDailyPopup] = useState(false);
+      const [atlanteDailyEvent, setAtlanteDailyEvent] = useState(null);
+      const [historyFacts, setHistoryFacts] = useState([]);
       const [selectedDataRecord, setSelectedDataRecord] = useState(null);
       const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
       const [panelSizes, setPanelSizes] = useState({
@@ -470,7 +502,7 @@
         researchHeight: 380
       });
       const [compactLayout, setCompactLayout] = useState(() => window.matchMedia('(max-width: 1023px)').matches);
-      const [googleMapTileStyle, setGoogleMapTileStyle] = useState('roadmap');
+      const [googleMapTileStyle, setGoogleMapTileStyle] = useState('clean');
       const [selectedStopIds, setSelectedStopIds] = useState([]);
       const [civicRouteStops, setCivicRouteStops] = useState([]);
       const [civicDistrictCode, setCivicDistrictCode] = useState('CN');
@@ -491,6 +523,7 @@
       const [wellheadStoneTypeFilters, setWellheadStoneTypeFilters] = useState([]);
       const [wellheadConditionFilters, setWellheadConditionFilters] = useState(WELLHEAD_CONDITION_LEVELS);
       const [lagoonStructureTypeFilters, setLagoonStructureTypeFilters] = useState([]);
+      const [archaeologySourceFilters, setArchaeologySourceFilters] = useState([...ARCHAEOLOGY_SOURCE_OPTIONS]);
       const [showAllChurches, setShowAllChurches] = useState(false);
       const [showAllConfraternities, setShowAllConfraternities] = useState(false);
       const [showAllDoges, setShowAllDoges] = useState(false);
@@ -510,6 +543,7 @@
       const [activeRoutePoints, setActiveRoutePoints] = useState([]);
       const [routeLegs, setRouteLegs] = useState([]);
       const [routeSummary, setRouteSummary] = useState(null);
+      const [routeStatsCollapsed, setRouteStatsCollapsed] = useState(false);
       const [isBuildingRoute, setIsBuildingRoute] = useState(false);
       const [draggedStopId, setDraggedStopId] = useState(null);
       const [dragOverStopId, setDragOverStopId] = useState(null);
@@ -517,6 +551,7 @@
 
       const [searchQuery, setSearchQuery] = useState('');
       const [dataCollectionFilter, setDataCollectionFilter] = useState('All');
+      const [dataArchaeologySourceFilter, setDataArchaeologySourceFilter] = useState('All');
       const [dataYearFrom, setDataYearFrom] = useState('');
       const [dataYearTo, setDataYearTo] = useState('');
       const [activeDataYearThumb, setActiveDataYearThumb] = useState('to');
@@ -537,6 +572,7 @@
       const [isTrackingLocation, setIsTrackingLocation] = useState(false);
       const [isDemoLocation, setIsDemoLocation] = useState(true);
       const [scanRadiusMeters, setScanRadiusMeters] = useState(50);
+      const [nearbySearchMode, setNearbySearchMode] = useState('location');
       const [wanderStepIndex, setWanderStepIndex] = useState(0);
       const [proximityAlert, setProximityAlert] = useState(null);
 
@@ -547,7 +583,7 @@
       const gpsWatchIdRef = useRef(null);
       const routeRequestIdRef = useRef(0);
       const resizeStartRef = useRef(null);
-      const todayHistoryPopupShownRef = useRef(false);
+      const atlanteDailyPopupShownRef = useRef(false);
 
       useEffect(() => {
         window.localStorage.setItem('venice-kid-friendly-mode', String(easyMode));
@@ -678,24 +714,31 @@
             if (!response.ok) throw new Error(`Lagoon archaeology request failed (${response.status}).`);
             return response.json();
           }),
-          fetch(`/api/today-in-venice-history?date=${historyDate}`).then(async (response) => {
-            if (!response.ok) throw new Error(`Today in Venice history request failed (${response.status}).`);
+          fetch(`/api/atlante-storico-pre1945-daily?date=${historyDate}`).then(async (response) => {
+            if (!response.ok) throw new Error(`Atlante Storico daily request failed (${response.status}).`);
             return response.json();
           }),
-          fetch('/api/venice-history-timeline').then(async (response) => {
-            if (!response.ok) throw new Error(`Venice history timeline request failed (${response.status}).`);
+          fetch('/api/history-facts').then(async (response) => {
+            if (!response.ok) throw new Error(`History facts request failed (${response.status}).`);
             return response.json();
           })
-        ]).then(([sites, fountains, churches, confraternities, doges, inscriptions, tassiniHeritage, wellheads, industrialHeritage, lagoonArchaeology, todayEvents, historyEvents]) => {
+        ]).then(([sites, fountains, churches, confraternities, doges, inscriptions, tassiniHeritage, wellheads, industrialHeritage, lagoonArchaeology, atlanteEvents, historyFacts]) => {
           if (!Array.isArray(sites) || !Array.isArray(fountains) || !Array.isArray(churches)
             || !Array.isArray(confraternities) || !Array.isArray(doges) || !Array.isArray(inscriptions)
             || !Array.isArray(tassiniHeritage) || !Array.isArray(wellheads) || !Array.isArray(industrialHeritage)
             || !Array.isArray(lagoonArchaeology)
-            || !Array.isArray(todayEvents) || !Array.isArray(historyEvents)
+            || !Array.isArray(atlanteEvents) || !Array.isArray(historyFacts)
             || sites.length === 0 || churches.length === 0 || confraternities.length === 0
             || doges.length === 0 || inscriptions.length === 0 || tassiniHeritage.length === 0
             || wellheads.length === 0 || industrialHeritage.length === 0 || lagoonArchaeology.length === 0
-            || todayEvents.length === 0 || todayEvents.length > 3 || historyEvents.length === 0) {
+            || atlanteEvents.length === 0 || !atlanteEvents.every((event) => (
+              event && Number.isInteger(event.year) && typeof event.headline === 'string'
+              && typeof event.text === 'string' && typeof event.detailedContext === 'string'
+            ))
+            || historyFacts.length === 0 || !historyFacts.every((event) => (
+              event && Number.isInteger(event.year) && typeof event.headline === 'string'
+              && typeof event.dateDisplay === 'string' && typeof event.detailedContext === 'string'
+            ))) {
             throw new Error("The server returned an invalid or empty Venice dataset.");
           }
           if (cancelled) return;
@@ -712,8 +755,8 @@
           TOUR_ROUTE_STOPS = sites
             .filter((site) => site.type !== 'submerged')
             .map((site) => ({ ...site, routeGroup: 'Venice Landmarks' }));
-          setTodayHistoryEvent(todayEvents[Math.floor(Math.random() * todayEvents.length)]);
-          setHistoryTimeline(historyEvents);
+          setAtlanteDailyEvent(atlanteEvents[Math.floor(Math.random() * atlanteEvents.length)]);
+          setHistoryFacts(historyFacts);
           setMapStatusText("Map data loaded.");
           setDataReady(true);
           setDataLoadError('');
@@ -725,20 +768,20 @@
       }, [dataLoadAttempt]);
 
       useEffect(() => {
-        if (dataReady && activeMode === 'home' && todayHistoryEvent && !todayHistoryPopupShownRef.current) {
-          todayHistoryPopupShownRef.current = true;
-          setShowTodayHistoryPopup(true);
+        if (dataReady && activeMode === 'home' && atlanteDailyEvent && !atlanteDailyPopupShownRef.current) {
+          atlanteDailyPopupShownRef.current = true;
+          setShowAtlanteDailyPopup(true);
         }
-      }, [dataReady, activeMode, todayHistoryEvent]);
+      }, [dataReady, activeMode, atlanteDailyEvent]);
 
       useEffect(() => {
-        if (!showTodayHistoryPopup) return undefined;
+        if (!showAtlanteDailyPopup) return undefined;
         const handleKeyDown = (event) => {
-          if (event.key === 'Escape') setShowTodayHistoryPopup(false);
+          if (event.key === 'Escape') setShowAtlanteDailyPopup(false);
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-      }, [showTodayHistoryPopup]);
+      }, [showAtlanteDailyPopup]);
 
       useEffect(() => {
         if (!selectedDataRecord) return undefined;
@@ -893,9 +936,36 @@
       const selectedStopsNeedBoat = !useBoats && !hasCivicRouteStops && routeNeedsBoat(selectedStopIds);
 
       useEffect(() => {
-        const timer = window.setTimeout(() => leafletMapRef.current?.invalidateSize(), 280);
-        return () => window.clearTimeout(timer);
-      }, [sidebarCollapsed, activeMode]);
+        const container = mapContainerRef.current;
+        if (!container) return undefined;
+        let resizeTimer = 0;
+        let frameId = 0;
+        const syncMapSize = () => {
+          const map = leafletMapRef.current;
+          if (!map) return;
+          map.invalidateSize({ pan: false, debounceMoveend: true });
+          const basemapLayer = leafletTileLayerRef.current;
+          if (typeof basemapLayer?.getMaplibreMap === 'function') {
+            basemapLayer.getMaplibreMap().resize();
+          }
+        };
+        const scheduleMapSizeSync = () => {
+          window.clearTimeout(resizeTimer);
+          resizeTimer = window.setTimeout(() => {
+            frameId = window.requestAnimationFrame(syncMapSize);
+          }, 100);
+        };
+        const resizeObserver = typeof ResizeObserver === 'undefined'
+          ? null
+          : new ResizeObserver(scheduleMapSizeSync);
+        resizeObserver?.observe(container);
+        scheduleMapSizeSync();
+        return () => {
+          window.clearTimeout(resizeTimer);
+          window.cancelAnimationFrame(frameId);
+          resizeObserver?.disconnect();
+        };
+      }, [sidebarCollapsed, activeMode, dataReady]);
 
       useEffect(() => {
         const revealItems = document.querySelectorAll('.reveal-on-scroll:not(.is-visible)');
@@ -933,22 +1003,25 @@
       }, [routeSummary]);
 
       const nearbyFeatures = useMemo(() => {
+        const getNearbyDistance = (location) => nearbySearchMode === 'route' && routeLegs.length > 0
+          ? getDistanceFromRouteMeters(location.lat, location.lng, routeLegs)
+          : getDistanceMeters(userGpsPos.lat, userGpsPos.lng, location.lat, location.lng);
         const sites = VENICE_SITES
           .filter((site) => site.type !== 'submerged' && !activeRouteIds.includes(site.id))
-          .map((site) => ({ ...site, distanceMeters: getDistanceMeters(userGpsPos.lat, userGpsPos.lng, site.lat, site.lng) }))
+          .map((site) => ({ ...site, distanceMeters: getNearbyDistance(site) }))
           .filter((site) => site.distanceMeters <= scanRadiusMeters)
           .sort((a, b) => a.distanceMeters - b.distanceMeters);
         const churches = includeChurches
           ? VENETIAN_CHURCHES
             .filter(matchesActiveYearRange)
-            .map((church) => ({ ...church, distanceMeters: getDistanceMeters(userGpsPos.lat, userGpsPos.lng, church.lat, church.lng) }))
+            .map((church) => ({ ...church, distanceMeters: getNearbyDistance(church) }))
             .filter((church) => church.distanceMeters <= scanRadiusMeters)
             .sort((a, b) => a.distanceMeters - b.distanceMeters)
           : [];
         const getNearbyLocations = (locations, enabled) => enabled
             ? locations
               .filter(matchesActiveYearRange)
-              .map((location) => ({ ...location, distanceMeters: getDistanceMeters(userGpsPos.lat, userGpsPos.lng, location.lat, location.lng) }))
+              .map((location) => ({ ...location, distanceMeters: getNearbyDistance(location) }))
               .filter((location) => location.distanceMeters <= scanRadiusMeters)
               .sort((a, b) => a.distanceMeters - b.distanceMeters)
             : [];
@@ -960,7 +1033,10 @@
           .filter((inscription) => inscriptionDamageScaleFilters.includes(getFacetValue(inscription.damageScale)));
         const tassiniHeritage = getNearbyLocations(VENETIAN_TASSINI_HERITAGE, includeTassiniHeritage);
         const industrialHeritage = getNearbyLocations(INDUSTRIAL_GIUDECCA_HERITAGE, includeIndustrialHeritage);
-        const lagoonArchaeology = getNearbyLocations(LAGOON_ARCHAEOLOGY_SITES, includeLagoonArchaeology)
+        const lagoonArchaeology = getNearbyLocations(
+          LAGOON_ARCHAEOLOGY_SITES.filter((location) => archaeologySourceFilters.includes(location.archaeologySource)),
+          includeLagoonArchaeology
+        )
           .filter((location) => lagoonStructureTypeFilters.includes(getLagoonStructureTypeValue(location.structureSymbolType)));
         const wellheads = includeWellheads
           ? VENETIAN_WELLHEADS
@@ -969,17 +1045,17 @@
             .filter((wellhead) => wellheadConditionFilters.includes(getWellheadConditionLevel(wellhead.conditionAssessment)))
             .map((wellhead) => ({
               ...wellhead,
-              distanceMeters: getDistanceMeters(userGpsPos.lat, userGpsPos.lng, wellhead.lat, wellhead.lng)
+              distanceMeters: getNearbyDistance(wellhead)
             }))
             .filter((wellhead) => wellhead.distanceMeters <= scanRadiusMeters)
             .sort((first, second) => first.distanceMeters - second.distanceMeters)
           : [];
         const fountains = DRINKING_FOUNTAINS
-          .map((f) => ({ ...f, distanceMeters: getDistanceMeters(userGpsPos.lat, userGpsPos.lng, f.lat, f.lng) }))
+          .map((f) => ({ ...f, distanceMeters: getNearbyDistance(f) }))
           .filter((f) => f.distanceMeters <= scanRadiusMeters)
           .sort((a, b) => a.distanceMeters - b.distanceMeters);
         return { sites, churches, confraternities, doges, inscriptions, tassiniHeritage, wellheads, industrialHeritage, lagoonArchaeology, fountains };
-      }, [userGpsPos, scanRadiusMeters, activeRouteIds, includeChurches, includeConfraternities, includeDoges, includeInscriptions, includeTassiniHeritage, includeWellheads, includeIndustrialHeritage, includeLagoonArchaeology, inscriptionCategoryTypeFilters, inscriptionDamageScaleFilters, wellheadStoneTypeFilters, wellheadConditionFilters, lagoonStructureTypeFilters, builtYearFrom, builtYearTo, easyMode]);
+      }, [userGpsPos, scanRadiusMeters, nearbySearchMode, routeLegs, activeRouteIds, includeChurches, includeConfraternities, includeDoges, includeInscriptions, includeTassiniHeritage, includeWellheads, includeIndustrialHeritage, includeLagoonArchaeology, inscriptionCategoryTypeFilters, inscriptionDamageScaleFilters, wellheadStoneTypeFilters, wellheadConditionFilters, lagoonStructureTypeFilters, archaeologySourceFilters, builtYearFrom, builtYearTo, easyMode]);
       const closestPreferredArtifact = nearbyFeatures.sites.find((site) => site.distanceMeters <= scanRadiusMeters);
       const closestPreferredChurch = nearbyFeatures.churches[0];
       const closestPreferredInscription = nearbyFeatures.inscriptions[0];
@@ -1117,25 +1193,29 @@
         if (!mapContainerRef.current || !window.L || !dataReady) return;
         const L = window.L;
         if (!leafletMapRef.current) {
-          const map = L.map(mapContainerRef.current, { center: [45.4355, 12.3335], zoom: 14, zoomControl: false });
+          const map = L.map(mapContainerRef.current, { center: [45.4378, 12.3358], zoom: 14, maxZoom: 22, zoomControl: false });
           L.control.zoom({ position: 'bottomright' }).addTo(map);
+          map.attributionControl.setPosition('bottomleft');
+          map.attributionControl.setPrefix(false);
           leafletMapRef.current = map;
           leafletLayerGroupRef.current = L.layerGroup().addTo(map);
         }
         if (leafletTileLayerRef.current) leafletMapRef.current.removeLayer(leafletTileLayerRef.current);
 
-        let tileUrl = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
-        let attribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+        let basemapLayer;
         if (googleMapTileStyle === 'satellite') {
-          tileUrl = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
-          attribution = 'Tiles &copy; Esri';
+          basemapLayer = L.tileLayer(
+            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+            { maxNativeZoom: 19, maxZoom: 22, attribution: 'Tiles &copy; Esri' }
+          );
+        } else {
+          basemapLayer = L.maplibreGL({
+            style: 'https://tiles.openfreemap.org/styles/positron',
+            maxZoom: 22,
+            interactive: false
+          });
         }
-        if (googleMapTileStyle === 'vintage') {
-          tileUrl = 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
-          attribution = '&copy; OpenStreetMap contributors &copy; <a href="https://carto.com/attributions">CARTO</a>';
-        }
-
-        leafletTileLayerRef.current = L.tileLayer(tileUrl, { maxZoom: 19, attribution }).addTo(leafletMapRef.current);
+        leafletTileLayerRef.current = basemapLayer.addTo(leafletMapRef.current);
         setTimeout(() => leafletMapRef.current?.invalidateSize(), 150);
       }, [googleMapTileStyle, dataReady]);
 
@@ -1192,7 +1272,7 @@
           { locations: VENETIAN_TASSINI_HERITAGE, nearby: nearbyFeatures.tassiniHeritage, showAll: showAllTassiniHeritage, selectedId: selectedResearchLocation?.collectionLabel === 'Tassini Heritage' ? selectedResearchLocation.id : null, label: 'Tassini Heritage', color: '#9D174D', glyph: '✦' },
           { locations: VENETIAN_WELLHEADS, nearby: nearbyFeatures.wellheads, showAll: showAllWellheads, selectedId: selectedResearchLocation?.collectionLabel === 'Venetian Wellhead' ? selectedResearchLocation.id : null, label: 'Venetian Wellhead', color: '#8B5E34', glyph: '◉' },
           { locations: INDUSTRIAL_GIUDECCA_HERITAGE, nearby: nearbyFeatures.industrialHeritage, showAll: showAllIndustrialHeritage, selectedId: selectedResearchLocation?.collectionLabel === 'Giudecca Industrial Heritage' ? selectedResearchLocation.id : null, label: 'Giudecca Industrial Heritage', color: '#B84A39', glyph: '⚙' },
-          { locations: LAGOON_ARCHAEOLOGY_SITES, nearby: nearbyFeatures.lagoonArchaeology, showAll: showAllLagoonArchaeology, selectedId: selectedResearchLocation?.collectionLabel === 'Lagoon Archaeology' ? selectedResearchLocation.id : null, label: 'Lagoon Archaeology', color: '#0284C7', glyph: '◈' }
+          { locations: LAGOON_ARCHAEOLOGY_SITES.filter((location) => archaeologySourceFilters.includes(location.archaeologySource)), nearby: nearbyFeatures.lagoonArchaeology, showAll: showAllLagoonArchaeology, selectedId: selectedResearchLocation?.collectionLabel === 'Lagoon Archaeology' ? selectedResearchLocation.id : null, label: 'Lagoon Archaeology', color: '#0284C7', glyph: '◈' }
         ];
         historicalLocationLayers.forEach((layer) => {
           const dateFilteredLocations = layer.locations.filter(matchesActiveYearRange);
@@ -1221,6 +1301,11 @@
             const address = document.createElement('p');
             address.textContent = `${location.district} · ${location.address}`;
             popup.append(title, address);
+            if (location.archaeologySource) {
+              const source = document.createElement('p');
+              source.textContent = `Archaeology source: ${location.archaeologySource}`;
+              popup.append(source);
+            }
             if (location.artifactCategory) {
               const category = document.createElement('p');
               category.textContent = `${location.artifactCategory}${location.inscriptionType ? ` · ${location.inscriptionType}` : ''}`;
@@ -1253,7 +1338,9 @@
         });
 
         if (activeMode === 'street-wander') {
-          L.circle([userGpsPos.lat, userGpsPos.lng], { radius: scanRadiusMeters, color: '#10B981', weight: 1.5, fillColor: '#10B981', fillOpacity: 0.12 }).addTo(group);
+          if (nearbySearchMode === 'location') {
+            L.circle([userGpsPos.lat, userGpsPos.lng], { radius: scanRadiusMeters, color: '#10B981', weight: 1.5, fillColor: '#10B981', fillOpacity: 0.12 }).addTo(group);
+          }
           const uIcon = L.divIcon({
             className: '',
             html: `<div style="width:30px;height:30px;border-radius:50%;background:#10B981;border:3px solid #FFF;display:flex;align-items:center;justify-content:center;font-size:15px;box-shadow:0 0 12px rgba(16,185,129,0.9);cursor:grab;">🚶</div>`,
@@ -1297,14 +1384,14 @@
           }).bindTooltip(`<strong>${point.name}</strong> (${point.sestiere})`).addTo(group);
         });
 
+        const nearbySiteIds = new Set(nearbyFeatures.sites.map((site) => site.id));
         VENICE_SITES
           .filter((site) => site.type !== 'submerged')
           .forEach((site) => {
           const isSel = selectedSite?.id === site.id;
           const rIdx = activeRouteIds.indexOf(site.id);
           const routeStartOffset = activeRoutePoints[0]?.routePointKind === 'current-location' ? 1 : 0;
-          const isPreferredArtifact = rIdx === -1
-            && getDistanceMeters(userGpsPos.lat, userGpsPos.lng, site.lat, site.lng) <= scanRadiusMeters;
+          const isPreferredArtifact = rIdx === -1 && nearbySiteIds.has(site.id);
           const bg = isSel ? '#D4AF37' : rIdx !== -1 ? '#B84A39' : isPreferredArtifact ? '#0284C7' : site.type === 'minor' ? '#0F2C36' : '#334155';
           const fg = isSel ? '#0F2C36' : '#FFFFFF';
           const label = rIdx !== -1 ? rIdx + routeStartOffset + 1 : isPreferredArtifact ? '✧' : site.type === 'minor' ? '✦' : '🏛';
@@ -1321,7 +1408,7 @@
           m.bindTooltip(`<strong>${site.name}</strong> (${site.sestiere})`);
           m.on('click', () => selectSite(site));
         });
-      }, [activeRouteSites, activeRoutePoints, routeLegs, activeRouteIds, selectedSite, selectedChurch, selectedResearchLocation, showFountains, showSubmergedProtected, showAllChurches, showAllConfraternities, showAllDoges, showAllInscriptions, showAllTassiniHeritage, showAllWellheads, showAllIndustrialHeritage, showAllLagoonArchaeology, nearbyFeatures, activeMode, userGpsPos, routeStartFromLocation, routeStartLocation, scanRadiusMeters, isDemoLocation, builtYearFrom, builtYearTo, easyMode, dataReady]);
+      }, [activeRouteSites, activeRoutePoints, routeLegs, activeRouteIds, selectedSite, selectedChurch, selectedResearchLocation, showFountains, showSubmergedProtected, showAllChurches, showAllConfraternities, showAllDoges, showAllInscriptions, showAllTassiniHeritage, showAllWellheads, showAllIndustrialHeritage, showAllLagoonArchaeology, nearbyFeatures, activeMode, nearbySearchMode, archaeologySourceFilters, userGpsPos, routeStartFromLocation, routeStartLocation, scanRadiusMeters, isDemoLocation, builtYearFrom, builtYearTo, easyMode, dataReady]);
 
       useEffect(() => {
         if (leafletMapRef.current && selectedSite) {
@@ -1768,7 +1855,7 @@
           { label: 'Venetian Wellheads', records: VENETIAN_WELLHEADS },
           { label: 'Giudecca Industrial Heritage', records: INDUSTRIAL_GIUDECCA_HERITAGE },
           { label: 'Lagoon Archaeology', records: LAGOON_ARCHAEOLOGY_SITES },
-          { label: 'Today in Venice History Timeline', records: historyTimeline }
+          { label: 'History facts', records: historyFacts }
         ];
         return collections.flatMap((collection) => collection.records.map((record) => {
           const title = collection.label === 'Lagoon Archaeology'
@@ -1776,7 +1863,9 @@
             : record.name || record.headline || 'Untitled record';
           const lagoonDate = record.dateConstructed || record.yearFounded || record.historicalEpoch || '';
           const yearLabel = record.year !== undefined
-            ? String(record.year)
+            ? collection.label === 'History facts'
+              ? `${record.dateDisplay}, ${record.year}`
+              : String(record.year)
             : collection.label === 'Lagoon Archaeology'
               ? formatLagoonHistoricalEpoch(lagoonDate)
               : record.dateConstructed || record.yearFounded || '';
@@ -1792,7 +1881,9 @@
             category: collection.label === 'Lagoon Archaeology' && record.structureSymbolType
               ? formatLagoonStructureType(getLagoonStructureTypeValue(record.structureSymbolType))
               : record.category || record.artifactCategory || record.inscriptionType || record.stoneType || '',
-            summary: getExhibitBrief(record),
+            summary: collection.label === 'History facts'
+              ? getExhibitBrief({ ...record, description: record.detailedContext || record.text })
+              : getExhibitBrief(record),
             searchText: [collection.label, ...Object.values(record)]
               .filter((value) => typeof value === 'string' || typeof value === 'number')
               .join(' ')
@@ -1802,7 +1893,7 @@
               : record
           };
         }));
-      }, [dataReady, historyTimeline]);
+      }, [dataReady, historyFacts]);
 
       const dataYearRangeInvalid = dataYearFrom !== '' && dataYearTo !== ''
         && Number(dataYearFrom) > Number(dataYearTo);
@@ -1813,8 +1904,11 @@
           : [];
       }), [dataCatalogRecords]);
       const dataYearCollectionIndex = useMemo(() => dataYearIndex.filter(({ entry }) => (
-        dataCollectionFilter === 'All' || entry.collection === dataCollectionFilter
-      )), [dataYearIndex, dataCollectionFilter]);
+        (dataCollectionFilter === 'All' || entry.collection === dataCollectionFilter)
+        && (dataCollectionFilter !== 'Lagoon Archaeology'
+          || dataArchaeologySourceFilter === 'All'
+          || entry.record.archaeologySource === dataArchaeologySourceFilter)
+      )), [dataYearIndex, dataCollectionFilter, dataArchaeologySourceFilter]);
       const dataYearDomain = useMemo(() => {
         const domainRecords = dataYearCollectionIndex.length ? dataYearCollectionIndex : dataYearIndex;
         const min = domainRecords.length
@@ -1857,17 +1951,20 @@
         const query = searchQuery.trim().toLowerCase();
         const records = dataCatalogRecords.filter((entry) => (
           (dataCollectionFilter === 'All' || entry.collection === dataCollectionFilter)
+          && (dataCollectionFilter !== 'Lagoon Archaeology'
+            || dataArchaeologySourceFilter === 'All'
+            || entry.record.archaeologySource === dataArchaeologySourceFilter)
           && entry.searchText.includes(query)
           && matchesConstructionYearRange(entry.yearRangeRecord, dataYearFrom, dataYearTo)
         ));
-        return dataCollectionFilter === 'Today in Venice History Timeline'
+        return dataCollectionFilter === 'History facts'
           ? records.sort((first, second) => first.record.year - second.record.year)
           : records;
-      }, [dataCatalogRecords, dataCollectionFilter, dataYearFrom, dataYearTo, dataYearRangeInvalid, searchQuery]);
+      }, [dataCatalogRecords, dataCollectionFilter, dataArchaeologySourceFilter, dataYearFrom, dataYearTo, dataYearRangeInvalid, searchQuery]);
 
       useEffect(() => {
         setDataVisibleCount(100);
-      }, [searchQuery, dataCollectionFilter, dataYearFrom, dataYearTo]);
+      }, [searchQuery, dataCollectionFilter, dataArchaeologySourceFilter, dataYearFrom, dataYearTo]);
 
       const updateDataYearBound = (bound, year) => {
         if (bound === 'from') {
@@ -2056,7 +2153,7 @@
                     <p>Personalize your Venice walk.</p>
                   </div>
 
-                  <details className="route-builder-section">
+                  <details className="route-builder-section" open>
                     <summary>Preferences</summary>
                     <fieldset className="route-interest-panel">
                     <legend>Nearby collections</legend>
@@ -2073,6 +2170,7 @@
                       ])}
                       {renderCollectionPreference('industrial', 'Giudecca Industrial Heritage', includeIndustrialHeritage, setIncludeIndustrialHeritage)}
                       {renderCollectionPreference('lagoon-archaeology', 'Lagoon Archaeology', includeLagoonArchaeology, setIncludeLagoonArchaeology, [
+                        { label: 'Archaeology source', values: ARCHAEOLOGY_SOURCE_OPTIONS, selectedValues: archaeologySourceFilters, setValues: setArchaeologySourceFilters },
                         { label: 'Structure type', values: lagoonStructureTypes, selectedValues: lagoonStructureTypeFilters, setValues: setLagoonStructureTypeFilters, formatValue: formatLagoonStructureType }
                       ])}
                     </div>
@@ -2283,7 +2381,7 @@
                   </label>
                   </details>
 
-                  <details className="route-landmark-section" open>
+                  <details className="route-landmark-section">
                   <summary>
                     <div>
                       <h3>Plan your route</h3>
@@ -2650,17 +2748,39 @@
                     <input type="range" min={25} max={800} step={25} value={scanRadiusMeters} onChange={(e) => setScanRadiusMeters(Number(e.target.value))} aria-label="Preferred-find radius in meters" className="w-full accent-[#B84A39]" />
                   </div>
 
+                  {routeLegs.length > 0 && (
+                    <div className="space-y-1">
+                      <button
+                        type="button"
+                        onClick={() => setNearbySearchMode((mode) => mode === 'route' ? 'location' : 'route')}
+                        aria-pressed={nearbySearchMode === 'route'}
+                        className={`w-full py-2 px-3 rounded-lg border text-xs font-bold ${nearbySearchMode === 'route' ? 'bg-[#0F2C36] text-white border-[#0F2C36]' : 'bg-white text-[#0F2C36] border-[#D5CBB8] hover:bg-[#F3EDE0]'}`}
+                      >
+                        {nearbySearchMode === 'route' ? 'Show matches near my location' : 'Show my selected preferences along this route'}
+                      </button>
+                      <p className="text-[10px] text-slate-600">
+                        {nearbySearchMode === 'route'
+                          ? `Showing selected preferences within ${scanRadiusMeters}m of your route.`
+                          : 'Route matches use the same radius and preference filters.'}
+                      </p>
+                    </div>
+                  )}
+
                   {closestPreferredArtifact && (
                     <div role="status" className="p-2.5 rounded-xl bg-amber-500/15 border-2 border-[#D4AF37]">
-                      <span className="text-[10px] font-bold uppercase text-[#B84A39]">Nearby preference match • {closestPreferredArtifact.distanceMeters}m</span>
+                      <span className="text-[10px] font-bold uppercase text-[#B84A39]">{nearbySearchMode === 'route' ? 'Route preference match' : 'Nearby preference match'} • {closestPreferredArtifact.distanceMeters}m</span>
                       <h4 className="font-bold text-xs mt-1">{closestPreferredArtifact.name}</h4>
-                      <p className="text-xs opacity-90">This nearby landmark matches your walking preferences and is not one of your selected route stops.</p>
+                      <p className="text-xs opacity-90">
+                        {nearbySearchMode === 'route'
+                          ? 'This landmark is within your selected distance of the route and is not one of your selected route stops.'
+                          : 'This nearby landmark matches your walking preferences and is not one of your selected route stops.'}
+                      </p>
                     </div>
                   )}
 
                   {closestPreferredChurch && (
                     <div role="status" className="p-2.5 rounded-xl bg-violet-500/10 border-2 border-violet-400">
-                      <span className="text-[10px] font-bold uppercase text-violet-800">Nearby church preference match • {closestPreferredChurch.distanceMeters}m</span>
+                      <span className="text-[10px] font-bold uppercase text-violet-800">{nearbySearchMode === 'route' ? 'Route church preference match' : 'Nearby church preference match'} • {closestPreferredChurch.distanceMeters}m</span>
                       <h4 className="font-bold text-xs mt-1">{closestPreferredChurch.name}</h4>
                       <p className="text-xs opacity-90">{closestPreferredChurch.description}</p>
                     </div>
@@ -2672,7 +2792,7 @@
                       onClick={() => selectResearchLocation(closestPreferredInscription, 'Inscription or Street Altar')}
                       className="w-full text-left p-2.5 rounded-xl bg-teal-500/10 border-2 border-teal-400"
                     >
-                      <span className="text-[10px] font-bold uppercase text-teal-800">Nearby inscription preference match • {closestPreferredInscription.distanceMeters}m</span>
+                      <span className="text-[10px] font-bold uppercase text-teal-800">{nearbySearchMode === 'route' ? 'Route inscription preference match' : 'Nearby inscription preference match'} • {closestPreferredInscription.distanceMeters}m</span>
                       <span className="block font-bold text-xs mt-1">{closestPreferredInscription.name}</span>
                       <span className="block text-xs opacity-90">{closestPreferredInscription.artifactCategory} · Select to read or listen to the inscription.</span>
                     </button>
@@ -2684,7 +2804,7 @@
                       onClick={() => selectResearchLocation(closestPreferredTassiniHeritage, 'Tassini Heritage')}
                       className="w-full text-left p-2.5 rounded-xl bg-rose-500/10 border-2 border-rose-400"
                     >
-                      <span className="text-[10px] font-bold uppercase text-rose-800">Nearby Tassini heritage match • {closestPreferredTassiniHeritage.distanceMeters}m</span>
+                      <span className="text-[10px] font-bold uppercase text-rose-800">{nearbySearchMode === 'route' ? 'Route Tassini heritage match' : 'Nearby Tassini heritage match'} • {closestPreferredTassiniHeritage.distanceMeters}m</span>
                       <span className="block font-bold text-xs mt-1">{closestPreferredTassiniHeritage.name}</span>
                       <span className="block text-xs opacity-90">{closestPreferredTassiniHeritage.tassiniWorkCited} · Select to read the quotation and translation.</span>
                     </button>
@@ -2699,7 +2819,7 @@
                   )}
 
                   <div className="space-y-1">
-                    <h4 className="text-xs font-bold uppercase">Preferred Artifacts Within {scanRadiusMeters}m</h4>
+                    <h4 className="text-xs font-bold uppercase">Preferred Artifacts {nearbySearchMode === 'route' ? 'Along Route' : 'Nearby'} · {scanRadiusMeters}m</h4>
                     {nearbyFeatures.sites.map((s) => (
                       <div key={s.id} onClick={() => selectSite(s)} className="p-2 rounded-lg bg-white text-slate-900 border border-[#E2D9C8] cursor-pointer flex justify-between items-center text-xs">
                         <span className="font-bold truncate pr-2">{s.name}</span>
@@ -2712,7 +2832,7 @@
                   </div>
 
                   <div className={`space-y-1 ${includeChurches ? '' : 'hidden'}`}>
-                    <h4 className="text-xs font-bold uppercase">Preferred Churches Within {scanRadiusMeters}m</h4>
+                    <h4 className="text-xs font-bold uppercase">Preferred Churches {nearbySearchMode === 'route' ? 'Along Route' : 'Nearby'} · {scanRadiusMeters}m</h4>
                     {nearbyFeatures.churches.map((church) => (
                       <button
                         key={church.id}
@@ -2730,7 +2850,7 @@
                   </div>
 
                   <div className={`space-y-1 ${includeConfraternities ? '' : 'hidden'}`}>
-                    <h4 className="text-xs font-bold uppercase">Preferred Confraternities & Guilds Within {scanRadiusMeters}m</h4>
+                    <h4 className="text-xs font-bold uppercase">Preferred Confraternities & Guilds {nearbySearchMode === 'route' ? 'Along Route' : 'Nearby'} · {scanRadiusMeters}m</h4>
                     {nearbyFeatures.confraternities.map((location) => (
                       <button
                         key={location.id}
@@ -2748,7 +2868,7 @@
                   </div>
 
                   <div className={`space-y-1 ${includeDoges ? '' : 'hidden'}`}>
-                    <h4 className="text-xs font-bold uppercase">Preferred Doge & Dynasty Locations Within {scanRadiusMeters}m</h4>
+                    <h4 className="text-xs font-bold uppercase">Preferred Doge & Dynasty Locations {nearbySearchMode === 'route' ? 'Along Route' : 'Nearby'} · {scanRadiusMeters}m</h4>
                     {nearbyFeatures.doges.map((location) => (
                       <button
                         key={location.id}
@@ -2766,7 +2886,7 @@
                   </div>
 
                   <div className={`space-y-1 ${includeInscriptions ? '' : 'hidden'}`}>
-                    <h4 className="text-xs font-bold uppercase">Preferred Inscriptions & Street Altars Within {scanRadiusMeters}m</h4>
+                    <h4 className="text-xs font-bold uppercase">Preferred Inscriptions & Street Altars {nearbySearchMode === 'route' ? 'Along Route' : 'Nearby'} · {scanRadiusMeters}m</h4>
                     {nearbyFeatures.inscriptions.map((location) => (
                       <button
                         key={location.id}
@@ -2787,7 +2907,7 @@
                   </div>
 
                   <div className={`space-y-1 ${includeTassiniHeritage ? '' : 'hidden'}`}>
-                    <h4 className="text-xs font-bold uppercase">Preferred Tassini Heritage Within {scanRadiusMeters}m</h4>
+                    <h4 className="text-xs font-bold uppercase">Preferred Tassini Heritage {nearbySearchMode === 'route' ? 'Along Route' : 'Nearby'} · {scanRadiusMeters}m</h4>
                     {nearbyFeatures.tassiniHeritage.map((location) => (
                       <button
                         key={location.id}
@@ -2808,7 +2928,7 @@
                   </div>
 
                   <div className={`space-y-1 ${includeWellheads ? '' : 'hidden'}`}>
-                    <h4 className="text-xs font-bold uppercase">Preferred Wellheads Within {scanRadiusMeters}m</h4>
+                    <h4 className="text-xs font-bold uppercase">Preferred Wellheads {nearbySearchMode === 'route' ? 'Along Route' : 'Nearby'} · {scanRadiusMeters}m</h4>
                     {nearbyFeatures.wellheads.map((wellhead) => (
                       <button
                         key={wellhead.id}
@@ -2829,7 +2949,7 @@
                   </div>
 
                   <div className={`space-y-1 ${includeIndustrialHeritage ? '' : 'hidden'}`}>
-                    <h4 className="text-xs font-bold uppercase">Giudecca Industrial Heritage Within {scanRadiusMeters}m</h4>
+                    <h4 className="text-xs font-bold uppercase">Giudecca Industrial Heritage {nearbySearchMode === 'route' ? 'Along Route' : 'Nearby'} · {scanRadiusMeters}m</h4>
                     {nearbyFeatures.industrialHeritage.map((location) => (
                       <button
                         key={location.id}
@@ -2849,7 +2969,7 @@
                     )}
                   </div>
                   <div className={`space-y-1 ${includeLagoonArchaeology ? '' : 'hidden'}`}>
-                    <h4 className="text-xs font-bold uppercase">Lagoon Archaeology Within {scanRadiusMeters}m</h4>
+                    <h4 className="text-xs font-bold uppercase">Lagoon Archaeology {nearbySearchMode === 'route' ? 'Along Route' : 'Nearby'} · {scanRadiusMeters}m</h4>
                     {nearbyFeatures.lagoonArchaeology.map((location) => (
                       <button
                         key={location.id}
@@ -2865,7 +2985,8 @@
                               location.structureSymbolType
                                 ? formatLagoonStructureType(getLagoonStructureTypeValue(location.structureSymbolType))
                                 : '',
-                              location.waterLevelContext
+                              location.waterLevelContext,
+                              location.archaeologySource
                             ].filter(Boolean).join(' · ')}
                           </span>
                           <span className="block text-[10px] text-sky-800">Research location · access not surveyed</span>
@@ -2888,7 +3009,7 @@
                       <h2 className="mt-1 text-2xl font-bold" style={{ fontFamily: "'Georgia', serif" }}>Data</h2>
                       <p className="mt-1 max-w-2xl text-sm text-slate-300">{easyMode
                         ? 'Find places and discover their stories.'
-                        : 'Search landmarks, heritage collections, inscriptions, and the complete history timeline in one place.'}</p>
+                        : 'Search landmarks, heritage collections, inscriptions, and History facts in one place.'}</p>
                     </div>
                     <button onClick={handleExportGeoJSON} className="easy-hidden rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20">
                       <Icon name="download" size={14} /> Export landmark data
@@ -2920,6 +3041,21 @@
                           ))}
                         </select>
                       </label>
+                      {dataCollectionFilter === 'Lagoon Archaeology' && (
+                        <label className="space-y-1 text-xs font-semibold text-slate-700">
+                          Archaeology source
+                          <select
+                            value={dataArchaeologySourceFilter}
+                            onChange={(event) => setDataArchaeologySourceFilter(event.target.value)}
+                            className="w-full rounded-lg border border-[#D5CBB8] bg-[#F9F6F0] px-3 py-2 text-sm font-normal text-slate-900"
+                          >
+                            <option value="All">All archaeology sources</option>
+                            {ARCHAEOLOGY_SOURCE_OPTIONS.map((source) => (
+                              <option key={source} value={source}>{source}</option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
                     </div>
                     <div className="data-year-filter-controls mt-4 border-t border-[#E2D9C8] pt-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3086,6 +3222,9 @@
                         >
                           <div className="mb-2 flex flex-wrap items-center gap-2">
                             <span className="rounded-full bg-[#0F2C36]/5 px-2.5 py-1 text-[10px] font-bold uppercase text-[#0F2C36]">{easyMode ? entry.place || entry.collection : entry.collection}</span>
+                            {entry.record.archaeologySource && (
+                              <span className="rounded-full bg-sky-100 px-2.5 py-1 text-[10px] font-bold uppercase text-sky-900">{entry.record.archaeologySource}</span>
+                            )}
                             {entry.yearLabel && <span className="text-[11px] font-semibold text-[#8F382B]">{entry.record.dateDisplay ? `${entry.record.dateDisplay} · ${entry.yearLabel}` : entry.yearLabel}</span>}
                           </div>
                           <h3 className="text-sm font-bold leading-snug text-[#0F2C36]" style={{ fontFamily: "'Georgia', serif" }}>{entry.title}</h3>
@@ -3135,32 +3274,46 @@
             </button>}
 
             {/* CENTER INTERACTIVE MAP */}
-            <main className={`map-stage flex-1 relative bg-[#0B222B] overflow-hidden flex flex-col justify-between min-h-[320px] ${activeMode === 'research-hub' ? 'map-stage-hidden' : ''}`}>
+            <main className={`map-stage flex-1 relative bg-[#0B222B] overflow-hidden flex flex-col justify-between min-h-[320px] ${sidebarCollapsed ? 'map-stage-sidebar-collapsed' : ''} ${activeMode === 'research-hub' ? 'map-stage-hidden' : ''}`}>
               <div className="map-status map-glass" role="status" aria-live="polite" title={mapStatusText}>
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
                   <span>{mapStatusText}</span>
               </div>
 
               {activeMode === 'route-builder' && (
-                <section className="map-route-stats map-glass" aria-label="Route statistics">
-                  <h2>Route stats</h2>
-                  <div className="route-metrics">
-                    <div className="metric-card">
-                      <Icon name="distance" size={16} />
-                      <span className="metric-value">{routeSummary ? `${routeStats.distanceKm} km` : '—'}</span>
-                      <span className="metric-label">Distance</span>
-                    </div>
-                    <div className="metric-card">
-                      <Icon name="clock" size={16} />
-                      <span className="metric-value">{routeStats.walkMins === null ? '—' : `~${routeStats.walkMins}m`}</span>
-                      <span className="metric-label">Walk time</span>
-                    </div>
-                    <div className="metric-card">
-                      <Icon name="pin" size={16} />
-                      <span className="metric-value">{activeRoutePoints.length || draftRoutePoints.length} / 5</span>
-                      <span className="metric-label">Stops</span>
-                    </div>
+                <section className={`map-route-stats map-glass ${routeStatsCollapsed ? 'map-route-stats-collapsed' : ''}`} aria-label="Route statistics">
+                  <div className="map-route-stats-header">
+                    <h2>Route stats</h2>
+                    <button
+                      type="button"
+                      className="map-route-stats-toggle"
+                      aria-expanded={!routeStatsCollapsed}
+                      aria-label={routeStatsCollapsed ? 'Expand route statistics' : 'Collapse route statistics'}
+                      title={routeStatsCollapsed ? 'Expand route statistics' : 'Collapse route statistics'}
+                      onClick={() => setRouteStatsCollapsed((collapsed) => !collapsed)}
+                    >
+                      <span aria-hidden="true">{routeStatsCollapsed ? '+' : '−'}</span>
+                    </button>
                   </div>
+                  {!routeStatsCollapsed && (
+                    <div className="route-metrics">
+                      <div className="metric-card">
+                        <Icon name="distance" size={16} />
+                        <span className="metric-value">{routeSummary ? `${routeStats.distanceKm} km` : '—'}</span>
+                        <span className="metric-label">Distance</span>
+                      </div>
+                      <div className="metric-card">
+                        <Icon name="clock" size={16} />
+                        <span className="metric-value">{routeStats.walkMins === null ? '—' : `~${routeStats.walkMins}m`}</span>
+                        <span className="metric-label">Walk time</span>
+                      </div>
+                      <div className="metric-card">
+                        <Icon name="pin" size={16} />
+                        <span className="metric-value">{activeRoutePoints.length || draftRoutePoints.length} / 5</span>
+                        <span className="metric-label">Stops</span>
+                      </div>
+                    </div>
+                  )}
                 </section>
               )}
 
@@ -3170,7 +3323,7 @@
                 <summary>Map &amp; legend</summary>
                 <div className="map-control-menu-content">
                   <div className="map-style-controls">
-                    <button onClick={() => setGoogleMapTileStyle('roadmap')} className={googleMapTileStyle === 'roadmap' ? 'map-control-active' : ''}>Street map</button>
+                    <button onClick={() => setGoogleMapTileStyle('clean')} className={googleMapTileStyle === 'clean' ? 'map-control-active' : ''}>Clean map</button>
                     <button onClick={() => setGoogleMapTileStyle('satellite')} className={googleMapTileStyle === 'satellite' ? 'map-control-active' : ''}>Satellite</button>
                   </div>
                   <div className="map-layer-controls">
@@ -3269,9 +3422,12 @@
                       onChange={(event) => {
                         const enabled = event.target.checked;
                         setShowAllLagoonArchaeology(enabled);
-                        if (enabled && window.L && LAGOON_ARCHAEOLOGY_SITES.length > 0) {
+                        const visibleArchaeologySites = LAGOON_ARCHAEOLOGY_SITES.filter(
+                          (location) => archaeologySourceFilters.includes(location.archaeologySource)
+                        );
+                        if (enabled && window.L && visibleArchaeologySites.length > 0) {
                           const bounds = window.L.latLngBounds(
-                            LAGOON_ARCHAEOLOGY_SITES.map((location) => [location.lat, location.lng])
+                            visibleArchaeologySites.map((location) => [location.lat, location.lng])
                           );
                           if (bounds.isValid()) leafletMapRef.current?.fitBounds(bounds, { padding: [36, 36], maxZoom: 11 });
                         }
@@ -3282,19 +3438,63 @@
                     Lagoon sites
                   </label>
                 </div>
-                  <div className="map-legend">
-                    <span>🔴 Route stop</span>
-                    <span>🔹 Nearby find</span>
-                    <span>✦ Tassini / altar</span>
-                    <span>🔒 Protected dig</span>
-                    <span>💧 Fountain</span>
-                    <span>✝ Church</span>
-                    <span>⚒ Guild</span>
-                    <span>♛ Doge</span>
-                    <span>✎ Inscription</span>
-                    <span>⚙ Giudecca site</span>
-                    <span>◈ Lagoon site</span>
-                    <span>◉ Wellhead</span>
+                  <div className="map-legend" role="list" aria-label="Map marker legend">
+                    <span className="map-legend-item" role="listitem">
+                      <span className="map-legend-marker" style={{ backgroundColor: '#B84A39' }}>1</span>
+                      Route stop
+                    </span>
+                    <span className="map-legend-item" role="listitem">
+                      <span className="map-legend-marker" style={{ backgroundColor: '#0284C7' }}>✧</span>
+                      Nearby highlight
+                    </span>
+                    <span className="map-legend-item" role="listitem">
+                      <span className="map-legend-marker" style={{ backgroundColor: '#334155' }}>🏛</span>
+                      Landmark
+                    </span>
+                    <span className="map-legend-item" role="listitem">
+                      <span className="map-legend-marker" style={{ backgroundColor: '#0F2C36' }}>✦</span>
+                      Minor landmark
+                    </span>
+                    <span className="map-legend-item" role="listitem">
+                      <span className="map-legend-zone" />
+                      Protected zone (300 m)
+                    </span>
+                    <span className="map-legend-item" role="listitem">
+                      <span className="map-legend-marker" style={{ backgroundColor: '#0284C7' }}>💧</span>
+                      Fountain
+                    </span>
+                    <span className="map-legend-item" role="listitem">
+                      <span className="map-legend-marker" style={{ backgroundColor: '#7C3AED' }}>✝</span>
+                      Church
+                    </span>
+                    <span className="map-legend-item" role="listitem">
+                      <span className="map-legend-marker" style={{ backgroundColor: '#B45309' }}>⚒</span>
+                      Guild
+                    </span>
+                    <span className="map-legend-item" role="listitem">
+                      <span className="map-legend-marker" style={{ backgroundColor: '#0369A1' }}>♛</span>
+                      Doge / dynasty
+                    </span>
+                    <span className="map-legend-item" role="listitem">
+                      <span className="map-legend-marker" style={{ backgroundColor: '#0F766E' }}>✎</span>
+                      Inscription / altar
+                    </span>
+                    <span className="map-legend-item" role="listitem">
+                      <span className="map-legend-marker" style={{ backgroundColor: '#9D174D' }}>✦</span>
+                      Tassini heritage
+                    </span>
+                    <span className="map-legend-item" role="listitem">
+                      <span className="map-legend-marker" style={{ backgroundColor: '#8B5E34' }}>◉</span>
+                      Wellhead
+                    </span>
+                    <span className="map-legend-item" role="listitem">
+                      <span className="map-legend-marker" style={{ backgroundColor: '#B84A39' }}>⚙</span>
+                      Giudecca industrial site
+                    </span>
+                    <span className="map-legend-item" role="listitem">
+                      <span className="map-legend-marker" style={{ backgroundColor: '#0284C7' }}>◈</span>
+                      Lagoon archaeology
+                    </span>
                   </div>
                 </div>
               </details>
@@ -3366,10 +3566,12 @@
                       {selectedResearchLocation.collectionLabel === 'Lagoon Archaeology' && (
                         <div className="p-3 rounded-xl bg-sky-50 text-slate-900 border border-sky-200 space-y-1">
                           <h3 className="text-[10px] font-bold uppercase text-sky-900 mb-1">Lagoon archaeology record</h3>
+                          {selectedResearchLocation.archaeologySource && <p><strong>Archaeology source:</strong> {selectedResearchLocation.archaeologySource}</p>}
                           {selectedResearchLocation.catalogueNumber && <p><strong>Catalogue number:</strong> {selectedResearchLocation.catalogueNumber}</p>}
                           {selectedResearchLocation.historicalEpoch && <p><strong>Historical epoch:</strong> {formatLagoonHistoricalEpoch(selectedResearchLocation.historicalEpoch)}</p>}
                           {selectedResearchLocation.structureSymbolType && <p><strong>Structure / symbol type:</strong> {formatLagoonStructureType(getLagoonStructureTypeValue(selectedResearchLocation.structureSymbolType))}</p>}
                           {selectedResearchLocation.archaeologicalInterpretation && <p><strong>Interpretation:</strong> {selectedResearchLocation.archaeologicalInterpretation}</p>}
+                          {selectedResearchLocation.territoryScope && <p><strong>Territory:</strong> {selectedResearchLocation.territoryScope}</p>}
                           {selectedResearchLocation.excavationFinds && <p><strong>Excavation finds:</strong> {formatLagoonExcavationFinds(selectedResearchLocation.excavationFinds)}</p>}
                           {selectedResearchLocation.environment && <p><strong>Environment:</strong> {selectedResearchLocation.environment}</p>}
                           {selectedResearchLocation.waterLevelContext && <p><strong>Water-level context:</strong> {formatLagoonWaterLevelContext(selectedResearchLocation.waterLevelContext)}</p>}
@@ -3377,6 +3579,7 @@
                           {selectedResearchLocation.dateOfExcavation && <p><strong>Excavation date:</strong> {selectedResearchLocation.dateOfExcavation}</p>}
                           <p className="mt-2 border-t border-sky-200 pt-2"><strong>Access:</strong> Site access has not been surveyed. Coordinates identify research locations and do not confirm public access or safety.</p>
                           {selectedResearchLocation.datasetSource && <p><strong>Source:</strong> {selectedResearchLocation.datasetSource}</p>}
+                          {selectedResearchLocation.sourceDataset && <p><strong>GNA source layer:</strong> {selectedResearchLocation.sourceDataset}</p>}
                         </div>
                       )}
                       {selectedResearchLocation.collectionLabel === 'Inscription or Street Altar' && (
@@ -3551,33 +3754,33 @@
                 </div>
                 <aside className="home-daily-fact" aria-labelledby="home-daily-fact-title">
                   <div className="home-daily-fact-header">
-                    <span>FACT OF THE DAY</span>
+                    <span>ATLANTE STORICO PRE-1945 · DAILY</span>
                     <Icon name="clock" size={17} />
                   </div>
-                  {todayHistoryEvent ? (
+                  {atlanteDailyEvent ? (
                     <>
                       <div className="home-daily-fact-meta">
-                        <span className="home-daily-fact-year">{todayHistoryEvent.year}</span>
-                        <time>{todayHistoryEvent.dateDisplay}</time>
+                        <span className="home-daily-fact-year">{atlanteDailyEvent.year}</span>
+                        <time>{atlanteDailyEvent.dateDisplay}</time>
                       </div>
-                      <h3 id="home-daily-fact-title">{todayHistoryEvent.headline}</h3>
-                      {(todayHistoryEvent.category || todayHistoryEvent.location) && (
+                      <h3 id="home-daily-fact-title">{atlanteDailyEvent.headline}</h3>
+                      {(atlanteDailyEvent.category || atlanteDailyEvent.location) && (
                         <p className="home-daily-fact-context">
-                          {[todayHistoryEvent.category, todayHistoryEvent.location].filter(Boolean).join(' · ')}
+                          {[atlanteDailyEvent.category, atlanteDailyEvent.location].filter(Boolean).join(' · ')}
                         </p>
                       )}
-                      <p className="home-daily-fact-text">{todayHistoryEvent.text}</p>
+                      <p className="home-daily-fact-text">{atlanteDailyEvent.text}</p>
                       <button
                         type="button"
                         className="home-daily-fact-link"
-                        onClick={() => setShowTodayHistoryPopup(true)}
+                        onClick={() => setShowAtlanteDailyPopup(true)}
                       >
-                        Read the full story <Icon name="arrow" size={14} />
+                        Read the entry <Icon name="arrow" size={14} />
                       </button>
                     </>
                   ) : (
                     <p id="home-daily-fact-title" className="home-daily-fact-loading">
-                      Today’s Venice story is loading.
+                      The Atlante Storico daily entry is loading.
                     </p>
                   )}
                 </aside>
@@ -3596,37 +3799,37 @@
                 <article>
                   <span className="home-feature-number">03</span>
                   <h3>{easyMode ? 'Learn more' : 'Explore the Data'}</h3>
-                  <p>{easyMode ? 'Open Explore to search Venice places and read more stories.' : 'Browse landmarks, Giudecca industry, lagoon archaeology, churches, guilds, inscriptions, and the Venice history timeline.'}</p>
+                  <p>{easyMode ? 'Open Explore to search Venice places and read more stories.' : 'Browse landmarks, Giudecca industry, lagoon archaeology, churches, guilds, inscriptions, and History facts.'}</p>
                 </article>
               </section>
             </main>
           )}
 
-          {showTodayHistoryPopup && activeMode === 'home' && todayHistoryEvent && (
+          {showAtlanteDailyPopup && activeMode === 'home' && atlanteDailyEvent && (
             <div
               className="fixed inset-0 z-[70] flex items-center justify-center bg-[#07171D]/80 p-3 backdrop-blur-sm sm:p-6"
               onMouseDown={(event) => {
-                if (event.target === event.currentTarget) setShowTodayHistoryPopup(false);
+                if (event.target === event.currentTarget) setShowAtlanteDailyPopup(false);
               }}
             >
               <section
                 className="relative flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#D4AF37]/60 bg-[#F9F6F0] text-[#1A252C] shadow-2xl"
                 role="dialog"
                 aria-modal="true"
-                aria-labelledby="today-history-title"
+                aria-labelledby="atlante-daily-title"
               >
                 <header className="flex items-start justify-between gap-4 border-b border-[#D4AF37]/40 bg-[#0F2C36] px-5 py-4 text-white">
                   <div>
-                    <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#D4AF37]">Venice through time</span>
-                    <h2 id="today-history-title" className="mt-1 text-xl font-bold" style={{ fontFamily: "'Georgia', serif" }}>
-                      Today in Venice History
+                    <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#D4AF37]">Pre-1945 Venice history</span>
+                    <h2 id="atlante-daily-title" className="mt-1 text-xl font-bold" style={{ fontFamily: "'Georgia', serif" }}>
+                      Atlante Storico Daily
                     </h2>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setShowTodayHistoryPopup(false)}
+                    onClick={() => setShowAtlanteDailyPopup(false)}
                     className="rounded-lg px-2.5 py-1.5 text-sm text-slate-200 hover:bg-white/10 hover:text-white"
-                    aria-label="Close today's history"
+                    aria-label="Close Atlante Storico entry"
                   >
                     ✕
                   </button>
@@ -3634,16 +3837,19 @@
                 <div className="space-y-3 overflow-y-auto p-4 sm:p-5">
                   <article className="rounded-xl border border-[#E2D9C8] bg-white p-4 shadow-sm">
                     <h3 className="text-2xl font-bold leading-tight text-[#0F2C36] sm:text-3xl" style={{ fontFamily: "'Georgia', serif" }}>
-                      {formatHistoricalEventDate(todayHistoryEvent)}
+                      {formatHistoricalEventDate(atlanteDailyEvent)}
                     </h3>
+                    <h4 className="mt-2 text-lg font-bold leading-snug text-[#0F2C36]">
+                      {atlanteDailyEvent.headline}
+                    </h4>
                     <p className="mt-3 text-sm leading-relaxed text-slate-700">
-                      {todayHistoryEvent.text.replace(/^On this day in \d{1,4},\s*/, '')}
+                      {atlanteDailyEvent.detailedContext || atlanteDailyEvent.text.replace(/^On this day in \d{1,4},\s*/, '')}
                     </p>
-                    {(todayHistoryEvent.citation || todayHistoryEvent.sourceDocument) && (
+                    {(atlanteDailyEvent.citation || atlanteDailyEvent.sourceDocument) && (
                       <details className="mt-3 border-t border-[#E2D9C8] pt-2 text-xs text-slate-600">
-                        <summary className="cursor-pointer font-semibold text-[#0F2C36]">Source details</summary>
-                        {todayHistoryEvent.citation && <p className="mt-2">{todayHistoryEvent.citation}</p>}
-                        {todayHistoryEvent.sourceDocument && <p className="mt-1 text-[11px]">{todayHistoryEvent.sourceDocument}</p>}
+                        <summary className="cursor-pointer font-semibold text-[#0F2C36]">Citation and source</summary>
+                        {atlanteDailyEvent.citation && <p className="mt-2">{atlanteDailyEvent.citation}</p>}
+                        {atlanteDailyEvent.sourceDocument && <p className="mt-1 text-[11px]">{atlanteDailyEvent.sourceDocument}</p>}
                       </details>
                     )}
                   </article>
@@ -3651,10 +3857,10 @@
                 <footer className="border-t border-[#E2D9C8] bg-[#F3EDE0] px-5 py-3 text-right">
                   <button
                     type="button"
-                    onClick={() => setShowTodayHistoryPopup(false)}
+                    onClick={() => setShowAtlanteDailyPopup(false)}
                     className="rounded-lg bg-[#0F2C36] px-4 py-2 text-xs font-semibold text-white hover:bg-[#194554]"
                   >
-                    Continue exploring
+                    Continue
                   </button>
                 </footer>
               </section>
@@ -3810,6 +4016,9 @@
                 <header className="flex items-start justify-between gap-4 border-b border-[#D4AF37]/40 bg-[#0F2C36] px-5 py-4 text-white">
                   <div className="min-w-0">
                     <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#D4AF37]">{selectedDataRecord.collection}</span>
+                    {selectedDataRecord.record.archaeologySource && (
+                      <span className="ml-2 text-[10px] font-bold uppercase text-sky-200">{selectedDataRecord.record.archaeologySource}</span>
+                    )}
                     <h2 id="data-record-title" className="mt-1 text-xl font-bold leading-snug" style={{ fontFamily: "'Georgia', serif" }}>
                       {selectedDataRecord.title}
                     </h2>
@@ -3827,13 +4036,19 @@
                   </button>
                 </header>
                 <div className="space-y-4 overflow-y-auto p-4 sm:p-5">
-                  {selectedDataRecord.collection !== 'Today in Venice History Timeline' && (
+                  {selectedDataRecord.collection !== 'History facts' && (
                     <ExhibitLabel record={selectedDataRecord.record} showTitle={false} />
                   )}
                   {selectedDataRecord.record.text && (
                     <section className="rounded-xl border border-[#E2D9C8] bg-white p-4">
                       <h3 className="text-xs font-bold uppercase text-[#B84A39]">Historical account</h3>
                       <p className="mt-2 text-sm leading-relaxed text-slate-700">{selectedDataRecord.record.text}</p>
+                    </section>
+                  )}
+                  {selectedDataRecord.record.detailedContext && (
+                    <section className="rounded-xl border border-[#E2D9C8] bg-white p-4">
+                      <h3 className="text-xs font-bold uppercase text-[#B84A39]">Detailed historical context</h3>
+                      <p className="mt-2 text-sm leading-relaxed text-slate-700">{selectedDataRecord.record.detailedContext}</p>
                     </section>
                   )}
                   <details className="rounded-xl border border-[#E2D9C8] bg-white p-4">
@@ -3859,6 +4074,12 @@
                       )}
                       {selectedDataRecord.record.archaeologicalInterpretation && (
                         <p><strong>Archaeological interpretation:</strong> {selectedDataRecord.record.archaeologicalInterpretation}</p>
+                      )}
+                      {selectedDataRecord.record.territoryScope && (
+                        <p><strong>Territory:</strong> {selectedDataRecord.record.territoryScope}</p>
+                      )}
+                      {selectedDataRecord.record.originalFeatureId && (
+                        <p><strong>GNA feature ID:</strong> {selectedDataRecord.record.originalFeatureId}</p>
                       )}
                       {selectedDataRecord.record.excavationFinds && (
                         <p><strong>Excavation finds:</strong> {selectedDataRecord.collection === 'Lagoon Archaeology' ? formatLagoonExcavationFinds(selectedDataRecord.record.excavationFinds) : selectedDataRecord.record.excavationFinds}</p>
@@ -3971,6 +4192,7 @@
                           {selectedDataRecord.record.tassiniCitation && <p className="mt-1">{selectedDataRecord.record.tassiniCitation}</p>}
                           {selectedDataRecord.record.sourceDocument && <p className="mt-1">{selectedDataRecord.record.sourceDocument}</p>}
                           {selectedDataRecord.record.datasetSource && <p className="mt-1">{selectedDataRecord.record.datasetSource}</p>}
+                          {selectedDataRecord.record.sourceDataset && <p className="mt-1">GNA source layer: {selectedDataRecord.record.sourceDataset}</p>}
                         </div>
                       )}
                     </div>

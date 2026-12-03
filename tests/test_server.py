@@ -14,6 +14,8 @@ from server import (
     build_route,
     decode_polyline,
     get_walkable_route,
+    load_atlante_storico_pre1945_daily,
+    load_atlante_storico_pre1945_history_facts,
     load_churches,
     load_civic_addresses,
     load_confraternities,
@@ -500,8 +502,8 @@ class ChurchDataTests(unittest.TestCase):
 
         self.assertGreater(len(churches), 0)
         self.assertEqual(churches[0]["name"], "Basilica di San Marco (St. Mark's Basilica)")
-        self.assertAlmostEqual(churches[0]["lat"], 45.4345)
-        self.assertAlmostEqual(churches[0]["lng"], 12.3397)
+        self.assertAlmostEqual(churches[0]["lat"], 45.43444)
+        self.assertAlmostEqual(churches[0]["lng"], 12.33944)
         self.assertTrue(all(church["id"] for church in churches))
         self.assertTrue(
             all(
@@ -509,6 +511,16 @@ class ChurchDataTests(unittest.TestCase):
                 for church in churches
             )
         )
+
+    def test_san_cosma_church_marker_uses_uploaded_coordinates(self):
+        church = next(
+            church
+            for church in load_churches()
+            if "Santi Cosma e Damiano" in church["name"]
+        )
+
+        self.assertAlmostEqual(church["lat"], 45.4255)
+        self.assertAlmostEqual(church["lng"], 12.3234)
 
     def test_churches_api_returns_csv_records_as_json(self):
         server = VeniceHTTPServer(("127.0.0.1", 0), VeniceRequestHandler)
@@ -754,12 +766,26 @@ class IndustrialGiudeccaHeritageTests(unittest.TestCase):
 class LagoonArchaeologyTests(unittest.TestCase):
     def test_lagoon_archaeology_loader_preserves_all_source_records(self):
         locations = load_lagoon_archaeology_sites()
+        gna_locations = [
+            location for location in locations
+            if location["archaeologySource"] == "GNA"
+        ]
+        other_locations = [
+            location for location in locations
+            if location["archaeologySource"] == "Other archaeology"
+        ]
 
-        self.assertEqual(len(locations), 47)
-        self.assertEqual(len({location["id"] for location in locations}), 47)
+        self.assertEqual(len(locations), 503)
+        self.assertEqual(len(gna_locations), 456)
+        self.assertEqual(len(other_locations), 47)
+        self.assertEqual(len({location["id"] for location in locations}), 503)
         self.assertTrue(all(location["routeGroup"] == "Lagoon Archaeology" for location in locations))
-        self.assertTrue(all(location["catalogueNumber"] for location in locations))
-        self.assertTrue(all("waterLevelContext" in location for location in locations))
+        self.assertTrue(all(location["catalogueNumber"] for location in other_locations))
+        self.assertTrue(all("waterLevelContext" in location for location in other_locations))
+        self.assertEqual(gna_locations[0]["id"], "gna-16931")
+        self.assertEqual(gna_locations[0]["name"], "Mestre")
+        self.assertIn("Roman-period coins", gna_locations[0]["description"])
+        self.assertEqual(gna_locations[0]["sourceDataset"], "01_Censimento")
 
     def test_lagoon_archaeology_api_and_geojson_include_all_records(self):
         server = VeniceHTTPServer(("127.0.0.1", 0), VeniceRequestHandler)
@@ -776,8 +802,13 @@ class LagoonArchaeologyTests(unittest.TestCase):
             geojson = json.load(response)
 
         feature_ids = {feature["properties"]["id"] for feature in geojson["features"]}
-        self.assertEqual(len(locations), 47)
+        self.assertEqual(len(locations), 503)
         self.assertTrue(all(location["id"] in feature_ids for location in locations))
+        gna_feature = next(
+            feature for feature in geojson["features"]
+            if feature["properties"]["id"] == "gna-16931"
+        )
+        self.assertEqual(gna_feature["properties"]["archaeologySource"], "GNA")
 
 
 class TodayInVeniceHistoryTests(unittest.TestCase):
@@ -833,6 +864,65 @@ class TodayInVeniceHistoryTests(unittest.TestCase):
 
         self.assertEqual(len(events), 1092)
         self.assertEqual((events[-1]["month"], events[-1]["day"]), (12, 31))
+
+
+class AtlanteStoricoDailyTests(unittest.TestCase):
+    def test_history_facts_loader_returns_the_full_atlante_dataset(self):
+        events = load_atlante_storico_pre1945_history_facts()
+
+        self.assertEqual(len(events), 1447)
+        self.assertEqual(len({(event["month"], event["day"]) for event in events}), 366)
+        self.assertEqual((events[0]["month"], events[0]["day"]), (1, 1))
+        self.assertTrue(all(event["detailedContext"] for event in events))
+
+    def test_daily_loader_returns_all_entries_for_calendar_date(self):
+        events = load_atlante_storico_pre1945_daily(1, 1)
+
+        self.assertEqual([event["year"] for event in events], [1340, 1496, 1803, 1811])
+        self.assertEqual(
+            events[0]["headline"],
+            "The Scaliger lords of Verona are admitted ad honorem to the Great Council",
+        )
+        self.assertTrue(all(event["detailedContext"] for event in events))
+        self.assertTrue(all(event["citation"] and event["sourceDocument"] for event in events))
+
+    def test_daily_loader_supports_leap_day_and_rejects_invalid_dates(self):
+        self.assertEqual(len(load_atlante_storico_pre1945_daily(2, 29)), 4)
+        with self.assertRaisesRegex(ValueError, "valid month and day"):
+            load_atlante_storico_pre1945_daily(2, 30)
+
+    def test_daily_api_returns_atlante_events_for_requested_date(self):
+        server = VeniceHTTPServer(("127.0.0.1", 0), VeniceRequestHandler)
+        self.addCleanup(server.server_close)
+        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        self.addCleanup(server_thread.join)
+        self.addCleanup(server.shutdown)
+
+        with request_urlopen(
+            f"http://127.0.0.1:{server.server_address[1]}/api/atlante-storico-pre1945-daily?date=01-01"
+        ) as response:
+            events = json.load(response)
+
+        self.assertEqual([event["year"] for event in events], [1340, 1496, 1803, 1811])
+        self.assertEqual(events[0]["dateDisplay"], "January 1")
+        self.assertIn("detailedContext", events[0])
+
+    def test_history_facts_api_returns_the_full_atlante_dataset(self):
+        server = VeniceHTTPServer(("127.0.0.1", 0), VeniceRequestHandler)
+        self.addCleanup(server.server_close)
+        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        self.addCleanup(server_thread.join)
+        self.addCleanup(server.shutdown)
+
+        with request_urlopen(
+            f"http://127.0.0.1:{server.server_address[1]}/api/history-facts"
+        ) as response:
+            events = json.load(response)
+
+        self.assertEqual(len(events), 1447)
+        self.assertEqual(events[-1]["dateDisplay"], "December 31")
 
 
 if __name__ == "__main__":
